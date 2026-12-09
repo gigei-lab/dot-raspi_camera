@@ -1,0 +1,20 @@
+{
+	// このファイルを VS Code で開くと(ファイル → ファイルでワークスペースを開く)、
+	// PlatformIO が stamp/ をプロジェクトとして認識し、ライブラリのエラー表示が消える
+	"folders": [
+		{
+			"name": "dot-raspi_camera",
+			"path": "."
+		},
+		{
+			"name": "stamp (PlatformIO)",
+			"path": "stamp"
+		}
+	],
+	"settings": {
+		// stamp/ は下の「stamp (PlatformIO)」側に表示するので、全体側では隠す
+		"files.exclude": {
+			"stamp": true
+		}
+	}
+}
