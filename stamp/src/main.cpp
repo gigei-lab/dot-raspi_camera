@@ -30,14 +30,20 @@ CRGB leds[NUM_LEDS];
 void showLed(char l, char r) {
   char v = (r && r != 'n') ? r : l;
   CRGB color;
-  switch (v) {
-    case 'h': color = CRGB::Red;     break;
-    case 's': color = CRGB::Yellow;  break;
-    case 'u': color = CRGB::Green;   break;
-    case 'o': color = CRGB::Blue;    break;
-    case 'p': color = CRGB::Cyan;    break;  // 水色
-    case 'y': color = CRGB::Magenta; break;  // 紫
-    default:  color = CRGB::Black;   break;  // 消灯
+  if (v == 'h') {
+    color = CRGB::Red;
+  } else if (v == 's') {
+    color = CRGB::Yellow;
+  } else if (v == 'u') {
+    color = CRGB::Green;
+  } else if (v == 'o') {
+    color = CRGB::Blue;
+  } else if (v == 'p') {
+    color = CRGB::Cyan;     // 水色
+  } else if (v == 'y') {
+    color = CRGB::Magenta;  // 紫
+  } else {
+    color = CRGB::Black;    // 消灯
   }
   leds[0] = color;
   FastLED.show();
