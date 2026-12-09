@@ -11,7 +11,7 @@
 //        旧プログラムと同じく、左は大文字・右は小文字にして渡す。
 //        返事がないカメラ(未接続・ラズパイ停止中)は 0
 //
-// ラズパイ側のプログラム: integration/main.py
+// ラズパイ側のプログラム: main/main.py
 #include <Arduino.h>
 #include <Wire.h>
 #include <FastLED.h>

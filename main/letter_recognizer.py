@@ -1,14 +1,14 @@
 """
 文字(Ω Φ Ψ)の認識 ― YOLOv8n
-(letter_recognition/yolov8n_test3_10_09_firstmodel/main.py の検出部分を取り出したもの)
+(functions/letter_recognition/yolov8n_test3_10_09_firstmodel/main.py の検出部分を取り出したもの)
 """
 from pathlib import Path
 
 from ultralytics import YOLO
 
-# 学習済みモデル(letter_recognition のものをそのまま使う)
+# 学習済みモデル(functions/letter_recognition のものをそのまま使う)
 MODEL_PATH = (Path(__file__).resolve().parent.parent
-              / "letter_recognition" / "yolov8n_test3_10_09_firstmodel" / "yolov8n.pt")
+              / "functions" / "letter_recognition" / "yolov8n_test3_10_09_firstmodel" / "yolov8n.pt")
 CONF_THRESHOLD = 0.75  # 信頼度の閾値
 
 # クラス名 → 送信する文字。ここにないクラス("False" など)は送らない

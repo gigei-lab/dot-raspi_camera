@@ -1,6 +1,6 @@
 """
 多重円(5リング・各1cm・最大半径5cm)の色認識 ― 放射状サンプリング方式
-(cognitive_recognition/circle_read_test/test.py から認識部分を取り出したもの)
+(functions/cognitive_recognition/circle_read_test/test.py から認識部分を取り出したもの)
 
 処理の流れ
   1. 的の検出: 「白」ではない塊を楕円で近似し、外側に白い余白があるものを的とする

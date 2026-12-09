@@ -1,6 +1,6 @@
 """
 カメラの初期化と撮影
-(letter_recognition/yolov8n_test3_10_09_firstmodel/util.py をもとに、複数カメラに対応)
+(functions/letter_recognition/yolov8n_test3_10_09_firstmodel/util.py をもとに、複数カメラに対応)
 """
 import time
 
@@ -25,7 +25,7 @@ def get_cam(camera_num: int) -> Picamera2:
 def start_all(cameras: dict[str, Picamera2]):
     """全カメラを開始し、露出とホワイトバランスを固定する。
     リングの色認識は明るさの変化に弱いため、落ち着いたところで固定する
-    (cognitive_recognition の test.py と同じ扱い)。"""
+    (functions/cognitive_recognition の test.py と同じ扱い)。"""
     for cam in cameras.values():
         cam.start()
     time.sleep(SETTLE_SEC)

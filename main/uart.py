@@ -1,6 +1,6 @@
 """
 M5StampS3 との UART 通信
-(communication/uart_M5stamps3_test/test.py をもとにしたもの)
+(functions/communication/uart_M5stamps3_test/test.py をもとにしたもの)
 
 Stamp はカメラごとに別のシリアルポートで合図を送ってくる
 (左カメラ: 'L'、右カメラ: 'R')。合図を受け取るたびに、そのカメラの
