@@ -26,8 +26,10 @@ const uint8_t LED_BRIGHTNESS = 32;
 RaspiCamera cam;
 CRGB leds[NUM_LEDS];
 
-// 結果に応じてLEDの色を変える(右を優先。何もなければ消灯)
-void showLed(char l, char r) {
+// 結果に応じてLEDの色を変える　H,S,Uがcognitiveの結果, o,p,yはΩ, Φ, Ψである nはnothingである
+//もじは二文字連続で送られてくるが、一文字目が左、二文字目が右である
+
+void read_camera(char l, char r) {
   char v = (r && r != 'n') ? r : l;
   CRGB color;
   if (v == 'h') {
@@ -63,10 +65,10 @@ void setup() {
 
 void loop() {
   if (cam.update()) {  // 結果が変わったときだけ
-    char l = cam.left(), r = cam.right();
+    char l = cam.left(), r = cam.right(); //lとrにデータが格納されている
     DebugSerial.printf("L:%c R:%c%s\n", l ? l : '-', r ? r : '-',
                        cam.connected() ? "" : "  (ラズパイから返事なし)");
-    showLed(l, r);
+    read_camera(l, r);
   }
   // ここにメインマイコンの他の処理を書いても、通信は止まらない
 }
