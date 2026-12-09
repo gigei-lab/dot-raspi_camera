@@ -1,21 +1,23 @@
 """
-リング(色)認識と文字認識の結果を英小文字にして、UART で M5StampS3 へ返す
+リング(色)認識と文字認識の結果を英小文字にして、UART でメインマイコンへ返す
 
   文字  : Ω,Φ,Ψ → o,p,y                     (letter_recognizer.py)
   リング: 色の価値の総和が 2,1,0 → h,s,u   (ring_recognizer.py)
   何もない → n
 
-左右のカメラは、Stamp とつなぐシリアルポートを分けて区別する。
-Stamp がそのポートに合図('R' または 'L')を送ってきたら、そのカメラの
-最新の結果を1文字返す。認識は合図と関係なく回し続け、合図には待たずに答える。
+カメラ2台(左右)をラズパイにつなぎ、両方をラズパイで認識する。
+メインマイコンとは UART 1本でつなぎ、メインマイコンが合図('A')を送ってきたら
+左右の最新の結果をまとめて2文字 [左, 右] で返す(例: "hn" = 左 h、右 何もない)。
+使っていないカメラの位置には '-' を入れる。
+認識は合図と関係なく回し続け、合図には待たずに答える。
 文字とリングが両方見えたら文字を優先する。誤認識で値が揺れないよう、
 新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
-Stamp 側のプログラム: stamp/src/main.cpp (PlatformIO。返す文字を変えたら両方直すこと)
+メインマイコン側のプログラム: stamp/src/raspi_camera.cpp (PlatformIO。返す文字を変えたら両方直すこと)
 
 使い方
   python3 main.py              # 通常
   python3 main.py --stream     # ブラウザで映像確認 http://192.168.50.2:5000
-  python3 main.py --nouart     # Stamp をつながずに試す(結果を表示するだけ)
+  python3 main.py --nouart     # メインマイコンをつながずに試す(結果を表示するだけ)
 """
 import argparse
 import logging
@@ -34,16 +36,19 @@ logger = logging.getLogger("main")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
                     datefmt="%H:%M:%S")
 
-# 使うカメラ。2台目(左)をつないだら "left" のコメントを外す
-#   camera_num: Picamera2 のカメラ番号(2台のときの割り当ては実機で確認すること)
-#   port      : Stamp とつなぐシリアルポート
-#   request   : Stamp から送られてくる合図の文字
+# 使うカメラ。1台だけで試すときは、使わない方をコメントアウトする
+#   camera_num: Picamera2 のカメラ番号(どちらが左右になるかは実機で確認すること)
 CAMERAS = {
-    "right": {"camera_num": 0, "port": "/dev/ttyAMA0", "request": "R"},
-    # "left": {"camera_num": 1, "port": "/dev/ttyAMA2", "request": "L"},
+    "left": {"camera_num": 1},
+    "right": {"camera_num": 0},
 }
+REPLY_ORDER = ("left", "right")  # メインマイコンに返す順番
+
+UART_PORT = "/dev/ttyAMA0"  # メインマイコンとつなぐシリアルポート
+REQUEST = "A"               # メインマイコンから送られてくる合図の文字
 
 NOTHING = "n"       # 何も見えていないときに返す文字
+UNUSED = "-"        # 使っていないカメラの位置に入れる文字
 STABLE_FRAMES = 3   # 新しい結果がこのフレーム数続いたら、返す文字を切り替える
 LED_PIN = 17        # どれかのカメラが何か見つけている間、点灯する
 STREAM_PORT = 5000
@@ -130,12 +135,16 @@ def main():
     args = ap.parse_args()
 
     states = {side: SideState() for side in CAMERAS}
-    responders = []
+
+    def combined_reply():
+        """メインマイコンに返す2文字 [左, 右]"""
+        return "".join(states[s].reply() if s in states else UNUSED for s in REPLY_ORDER)
+
+    responder = None
     if not args.nouart:
         from uart import UartResponder
-        for side, cfg in CAMERAS.items():
-            responders.append(UartResponder(cfg["port"], cfg["request"], states[side].reply))
-            logger.info(f"[{side}] {cfg['port']} で合図 '{cfg['request']}' を待ちます")
+        responder = UartResponder(UART_PORT, REQUEST, combined_reply)
+        logger.info(f"{UART_PORT} で合図 '{REQUEST}' を待ちます(返す順: {', '.join(REPLY_ORDER)})")
 
     led = LED(LED_PIN)
     letter = LetterRecognizer()
@@ -166,7 +175,7 @@ def main():
 
                 changed = states[side].update(letter_code, ring_code)
                 if changed is not None:
-                    logger.info(f"[{side}] 返す文字: '{changed}'")
+                    logger.info(f"[{side}] 返す文字: '{changed}'  (メインマイコンへ: '{combined_reply()}')")
 
                 if args.stream:
                     views.append(annotate(side, letter_result, ring_res, states[side].reply()))
@@ -182,8 +191,8 @@ def main():
         pass
     finally:
         camera.stop_all(cams)
-        for r in responders:
-            r.close()
+        if responder is not None:
+            responder.close()
         led.close()
         logger.info("終了しました")
 

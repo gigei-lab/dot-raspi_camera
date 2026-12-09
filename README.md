@@ -3,7 +3,7 @@
 ```
 functions/   部分ごとのプログラム(リング認識・文字認識・通信・走行テストなど)
 main/        統合したプログラム(ラズパイで python3 main.py を実行)
-stamp/       main/ に対応する M5StampS3 のプログラム(PlatformIO)
+stamp/       ラズパイとの通信部分(メインマイコンに組み込む raspi_camera.h/.cpp と動作確認用の main.cpp。PlatformIO)
 ```
 
 ## GitHub への反映

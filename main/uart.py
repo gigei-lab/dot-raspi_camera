@@ -1,10 +1,9 @@
 """
-M5StampS3 との UART 通信
+メインマイコンとの UART 通信
 (functions/communication/uart_M5stamps3_test/test.py をもとにしたもの)
 
-Stamp はカメラごとに別のシリアルポートで合図を送ってくる
-(左カメラ: 'L'、右カメラ: 'R')。合図を受け取るたびに、そのカメラの
-最新の認識結果を英小文字1文字で返す。
+メインマイコンとは UART 1本でつなぐ。メインマイコンが合図('A')を送ってくるたびに、
+左右のカメラの最新の認識結果をまとめて2文字 [左, 右] で返す。
 """
 import threading
 
@@ -14,7 +13,7 @@ BAUD = 115200
 
 
 class UartResponder:
-    """1つのシリアルポートで、合図(request)が来たら get_reply() の文字を返す"""
+    """1つのシリアルポートで、合図(request)が来たら get_reply() の文字列を返す"""
 
     def __init__(self, port: str, request: str, get_reply, baud=BAUD):
         self.port = port
