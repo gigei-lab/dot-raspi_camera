@@ -39,8 +39,8 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
 # 使うカメラ。1台だけで試すときは、使わない方をコメントアウトする
 #   camera_num: Picamera2 のカメラ番号(どちらが左右になるかは実機で確認すること)
 CAMERAS = {
-    "left": {"camera_num": 1},
-    "right": {"camera_num": 0},
+    "left": {"camera_num": 0},
+    "right": {"camera_num": 1},
 }
 REPLY_ORDER = ("left", "right")  # メインマイコンに返す順番
 
