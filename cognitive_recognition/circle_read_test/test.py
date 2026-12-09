@@ -57,6 +57,26 @@ PAL_LAB = cv2.cvtColor(np.array([[PALETTE[n] for n in NAMES]], np.uint8),
                        cv2.COLOR_RGB2LAB)[0].astype(np.float32)
 DRAW_BGR = {n: PALETTE[n][::-1] for n in NAMES}
 
+# リングの色ごとの価値。全リングの総和で送信する文字が決まる
+COLOR_VALUE = {
+    "black": -2,
+    "red": -1,
+    "yellow": 0,
+    "green": 1,
+    "cyan": 2,   # 青(水色)
+}
+# 総和 → 送信する文字。これ以外の総和では何も送らない
+SUM_TO_CODE = {2: "h", 1: "s", 0: "u"}
+
+
+def ring_code(colors):
+    """リングの色から (総和, 送信する文字) を返す。
+    unknown のリングがあれば総和は None、送信対象外の総和なら文字は None。"""
+    if any(c not in COLOR_VALUE for c in colors):
+        return None, None
+    total = sum(COLOR_VALUE[c] for c in colors)
+    return total, SUM_TO_CODE.get(total)
+
 
 # ---------------- 1. 的の検出 ----------------
 def white_mask(rgb):
@@ -173,8 +193,16 @@ def analyze(rgb, refine=REFINE):
         conf = votes.max() / idx.shape[1]
         colors.append(NAMES[int(votes.argmax())] if conf >= MIN_CONF else "unknown")
         confs.append(round(float(conf), 2))
-    return dict(colors=colors, conf=confs, pts=pts, idx=idx, unk=unk,
-                ellipse=ell, shift=(dx, dy, sc))
+    total, code = ring_code(colors)
+    return dict(colors=colors, conf=confs, total=total, code=code,
+                pts=pts, idx=idx, unk=unk, ellipse=ell, shift=(dx, dy, sc))
+
+
+def result_text(res):
+    """表示用: 色の並び・総和・送信する文字"""
+    total = "?" if res["total"] is None else res["total"]
+    code = res["code"] or "-"
+    return f"{'-'.join(x[:3] for x in res['colors'])}  sum={total}  send={code}"
 
 
 def draw(bgr, res):
@@ -191,10 +219,11 @@ def draw(bgr, res):
             cv2.circle(bgr, (int(round(p[0])), int(round(p[1]))), 2, (255, 255, 255), -1)
             cv2.circle(bgr, (int(round(p[0])), int(round(p[1]))), 1, col, -1)
     cv2.circle(bgr, (int(c[0]), int(c[1])), 3, (255, 0, 255), -1)
-    cv2.putText(bgr, "-".join(x[:3] for x in res["colors"]), (8, 24),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(bgr, "-".join(x[:3] for x in res["colors"]), (8, 24),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 1, cv2.LINE_AA)
+    text = result_text(res)
+    cv2.putText(bgr, text, (8, 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
+    cv2.putText(bgr, text, (8, 24),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 1, cv2.LINE_AA)
 
 
 # ---------------- 実行部 ----------------
@@ -206,7 +235,8 @@ def run_image(path, save):
     if res is None:
         print("的が見つかりません")
     else:
-        print(res["colors"], "信頼度", res["conf"])
+        print(res["colors"], "信頼度", res["conf"],
+              "総和", res["total"], "送信", res["code"])
         draw(bgr, res)
     if save:
         cv2.imwrite(save, bgr)
@@ -228,7 +258,8 @@ def run_camera(gui):
             bgr = picam2.capture_array()  # "RGB888" の実際のメモリ並びは BGR
             res = analyze(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
             if res is not None:
-                print(res["colors"], res["conf"])
+                print(res["colors"], res["conf"],
+                      "総和", res["total"], "送信", res["code"])
                 draw(bgr, res)
             elif n % 30 == 0:
                 print("的が見つかりません")
