@@ -1,17 +1,20 @@
 """
-リング(色)認識と文字認識の結果を英小文字にして、UART で M5StampS3 へ送る
+リング(色)認識と文字認識の結果を英小文字にして、UART で M5StampS3 へ返す
 
-  リング: 色の価値の総和が 2,1,0 → h,s,u   (ring_recognizer.py)
   文字  : Ω,Φ,Ψ → o,p,y                     (letter_recognizer.py)
+  リング: 色の価値の総和が 2,1,0 → h,s,u   (ring_recognizer.py)
+  何もない → n
 
-同じ文字を毎フレーム送り続けないように、STABLE_FRAMES フレーム続けて同じ結果が
-出たら1回だけ送る。一度送った文字は、何も検出されない状態が RESET_FRAMES
-フレーム続くまで(または別の文字が検出されるまで)送り直さない。
+左右のカメラは、Stamp とつなぐシリアルポートを分けて区別する。
+Stamp がそのポートに合図('R' または 'L')を送ってきたら、そのカメラの
+最新の結果を1文字返す。認識は合図と関係なく回し続け、合図には待たずに答える。
+文字とリングが両方見えたら文字を優先する。誤認識で値が揺れないよう、
+新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
 
 使い方
   python3 main.py              # 通常
   python3 main.py --stream     # ブラウザで映像確認 http://192.168.50.2:5000
-  python3 main.py --nouart     # Stamp をつながずに試す(送信内容を表示するだけ)
+  python3 main.py --nouart     # Stamp をつながずに試す(結果を表示するだけ)
 """
 import argparse
 import logging
@@ -20,6 +23,7 @@ import time
 
 import cv2
 import numpy as np
+from gpiozero import LED
 
 import camera
 import ring_recognizer
@@ -29,44 +33,49 @@ logger = logging.getLogger("main")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
                     datefmt="%H:%M:%S")
 
-# 使うカメラ: 名前 → Picamera2 のカメラ番号
-# 今は右側のカメラ1台のみ。2台目をつないだら "left": 1 を追加する
-# (2台のときの番号の割り当ては、実機で確認すること)
+# 使うカメラ。2台目(左)をつないだら "left" のコメントを外す
+#   camera_num: Picamera2 のカメラ番号(2台のときの割り当ては実機で確認すること)
+#   port      : Stamp とつなぐシリアルポート
+#   request   : Stamp から送られてくる合図の文字
 CAMERAS = {
-    "right": 0,
+    "right": {"camera_num": 0, "port": "/dev/ttyAMA0", "request": "R"},
+    # "left": {"camera_num": 1, "port": "/dev/ttyAMA2", "request": "L"},
 }
 
-STABLE_FRAMES = 3   # 同じ結果がこのフレーム数続いたら送信
-RESET_FRAMES = 10   # 何も検出されない状態がこのフレーム数続いたら、同じ文字も再送できる
+NOTHING = "n"       # 何も見えていないときに返す文字
+STABLE_FRAMES = 3   # 新しい結果がこのフレーム数続いたら、返す文字を切り替える
+LED_PIN = 17        # どれかのカメラが何か見つけている間、点灯する
 STREAM_PORT = 5000
 
 
-class SendFilter:
-    """1つの認識結果(カメラ × 認識の種類ごと)について、送るかどうかを決める"""
+class SideState:
+    """1台のカメラの最新の結果。認識ループが更新し、UART の受信スレッドが読む"""
 
     def __init__(self):
-        self.candidate = None
-        self.count = 0
-        self.miss = 0
-        self.sent = None
+        self._lock = threading.Lock()
+        self._candidate = None
+        self._count = 0
+        self._reply = NOTHING
 
-    def update(self, code):
-        """このフレームの結果 code(文字 or None)を入れ、送るべき文字があれば返す"""
-        if code is None:
-            self.candidate, self.count = None, 0
-            self.miss += 1
-            if self.miss >= RESET_FRAMES:
-                self.sent = None
-            return None
-        self.miss = 0
-        if code == self.candidate:
-            self.count += 1
+    def update(self, letter_code, ring_code):
+        """このフレームの結果を入れる。返す文字が変わったら新しい文字を返す"""
+        code = letter_code or ring_code  # 文字を優先
+        if code == self._candidate:
+            self._count += 1
         else:
-            self.candidate, self.count = code, 1
-        if self.count >= STABLE_FRAMES and code != self.sent:
-            self.sent = code
-            return code
-        return None
+            self._candidate, self._count = code, 1
+        # 新しい結果(何もない も含む)が STABLE_FRAMES 続くまでは、前の結果を返し続ける
+        if self._count < STABLE_FRAMES:
+            return None
+        reply = code or NOTHING
+        with self._lock:
+            changed = reply != self._reply
+            self._reply = reply
+        return reply if changed else None
+
+    def reply(self):
+        with self._lock:
+            return self._reply
 
 
 # ---------------- ブラウザ配信(--stream のときのみ) ----------------
@@ -101,12 +110,12 @@ def start_stream_server():
     logger.info(f"Stream: http://192.168.50.2:{STREAM_PORT}")
 
 
-def annotate(side, letter_result, ring_res):
-    """確認用の画像: YOLO の検出枠 + リングのサンプル点 + カメラ名"""
+def annotate(side, letter_result, ring_res, reply):
+    """確認用の画像: YOLO の検出枠 + リングのサンプル点 + カメラ名と返す文字"""
     img = letter_result.plot()
     if ring_res is not None:
         ring_recognizer.draw(img, ring_res)
-    cv2.putText(img, side, (8, img.shape[0] - 10),
+    cv2.putText(img, f"{side}  reply={reply}", (8, img.shape[0] - 10),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2, cv2.LINE_AA)
     return img
 
@@ -116,17 +125,20 @@ def main():
     global latest_jpeg
     ap = argparse.ArgumentParser()
     ap.add_argument("--stream", action="store_true", help="ブラウザで映像を確認する")
-    ap.add_argument("--nouart", action="store_true", help="UART を使わず、送信内容を表示するだけ")
+    ap.add_argument("--nouart", action="store_true", help="UART を使わず、結果を表示するだけ")
     args = ap.parse_args()
 
-    uart = None
+    states = {side: SideState() for side in CAMERAS}
+    responders = []
     if not args.nouart:
-        from uart import Uart
-        uart = Uart()
+        from uart import UartResponder
+        for side, cfg in CAMERAS.items():
+            responders.append(UartResponder(cfg["port"], cfg["request"], states[side].reply))
+            logger.info(f"[{side}] {cfg['port']} で合図 '{cfg['request']}' を待ちます")
 
+    led = LED(LED_PIN)
     letter = LetterRecognizer()
-    cams = {side: camera.get_cam(num) for side, num in CAMERAS.items()}
-    filters = {(side, kind): SendFilter() for side in cams for kind in ("ring", "letter")}
+    cams = {side: camera.get_cam(cfg["camera_num"]) for side, cfg in CAMERAS.items()}
     if args.stream:
         start_stream_server()
 
@@ -151,16 +163,14 @@ def main():
                     logger.info(f"[{side}] letter: {letter_name}[{letter_conf * 100:.1f}%]"
                                 f" -> {letter_code}")
 
-                # 送信
-                for kind, code in (("ring", ring_code), ("letter", letter_code)):
-                    ch = filters[(side, kind)].update(code)
-                    if ch is not None:
-                        logger.info(f"[{side}] 送信: '{ch}' ({kind})")
-                        if uart is not None:
-                            uart.send(ch)
+                changed = states[side].update(letter_code, ring_code)
+                if changed is not None:
+                    logger.info(f"[{side}] 返す文字: '{changed}'")
 
                 if args.stream:
-                    views.append(annotate(side, letter_result, ring_res))
+                    views.append(annotate(side, letter_result, ring_res, states[side].reply()))
+
+            led.value = any(s.reply() != NOTHING for s in states.values())
 
             if args.stream:
                 ok, buf = cv2.imencode(".jpg", np.hstack(views))
@@ -171,8 +181,9 @@ def main():
         pass
     finally:
         camera.stop_all(cams)
-        if uart is not None:
-            uart.close()
+        for r in responders:
+            r.close()
+        led.close()
         logger.info("終了しました")
 
 

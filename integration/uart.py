@@ -2,45 +2,41 @@
 M5StampS3 との UART 通信
 (communication/uart_M5stamps3_test/test.py をもとにしたもの)
 
-Stamp 側は受信した1文字をそのまま送り返す(エコー)。
-受信した文字は表示し、GPIO17 の LED を点滅させる。
+Stamp はカメラごとに別のシリアルポートで合図を送ってくる
+(左カメラ: 'L'、右カメラ: 'R')。合図を受け取るたびに、そのカメラの
+最新の認識結果を英小文字1文字で返す。
 """
 import threading
 
 import serial
-from gpiozero import LED
 
-PORT = "/dev/ttyAMA0"
 BAUD = 115200
-LED_PIN = 17  # GPIO17(物理11番)
 
 
-class Uart:
-    def __init__(self, port=PORT, baud=BAUD):
+class UartResponder:
+    """1つのシリアルポートで、合図(request)が来たら get_reply() の文字を返す"""
+
+    def __init__(self, port: str, request: str, get_reply, baud=BAUD):
+        self.port = port
+        self.request = request.encode("utf-8")
+        self.get_reply = get_reply
         self.ser = serial.Serial(port, baud, timeout=1.0)
-        self.led = LED(LED_PIN)
         self._running = True
-        self._lock = threading.Lock()
-        self._rx = threading.Thread(target=self._receive_loop, daemon=True)
+        self._rx = threading.Thread(target=self._loop, daemon=True)
         self._rx.start()
 
-    def send(self, ch: str):
-        """英小文字1文字を送信する(シリアル通信ではバイト列に変換して送る)"""
-        with self._lock:
-            self.ser.write(ch.encode("utf-8"))
-
-    def _receive_loop(self):
+    def _loop(self):
         while self._running:
             try:
                 data = self.ser.read(self.ser.in_waiting or 1)
             except (serial.SerialException, TypeError):
                 break  # close() された
-            if data:
-                print("[UART受信]", data.decode("utf-8", errors="replace"), flush=True)
-                self.led.blink(on_time=0.1, off_time=0.1, n=3, background=True)
+            # 合図が溜まっていても、返すのは1回だけ(最新の結果を返せば十分)
+            if self.request in data:
+                # シリアル通信で文字を送信する際は、バイト列に変換する
+                self.ser.write(self.get_reply().encode("utf-8"))
 
     def close(self):
         self._running = False
         self.ser.close()
         self._rx.join(timeout=2.0)
-        self.led.close()
