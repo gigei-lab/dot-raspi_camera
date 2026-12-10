@@ -18,9 +18,13 @@
   python3 main.py              # 通常
   python3 main.py --stream     # ブラウザで映像確認 http://192.168.50.2:5000
   python3 main.py --nouart     # メインマイコンをつながずに試す(結果を表示するだけ)
+
+電源を入れたら自動で実行する設定: autostart/install.sh (README.md を参照)
 """
 import argparse
 import logging
+import signal
+import sys
 import threading
 import time
 
@@ -133,6 +137,9 @@ def main():
     ap.add_argument("--stream", action="store_true", help="ブラウザで映像を確認する")
     ap.add_argument("--nouart", action="store_true", help="UART を使わず、結果を表示するだけ")
     args = ap.parse_args()
+
+    # 自動実行(systemd)を止めたときも、finally でカメラ・UART・LED を閉じてから終わる
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
 
     states = {side: SideState() for side in CAMERAS}
 

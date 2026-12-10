@@ -1,0 +1,27 @@
+{
+	// ラズパイの自動実行(autostart/install.sh で登録した raspi-camera)を操作するタスク
+	// 「ターミナル」→「タスクの実行」から選べる
+	"version": "2.0.0",
+	"tasks": [
+		{
+			// launch.json の preLaunchTask から呼ばれる。登録していなくても失敗しないようにしている
+			"label": "自動実行を停止",
+			"type": "shell",
+			"command": "systemctl --user stop raspi-camera || true",
+			"presentation": { "reveal": "silent" },
+			"problemMatcher": []
+		},
+		{
+			"label": "自動実行を再開",
+			"type": "shell",
+			"command": "systemctl --user start raspi-camera && systemctl --user --no-pager status raspi-camera",
+			"problemMatcher": []
+		},
+		{
+			"label": "自動実行のログを見る",
+			"type": "shell",
+			"command": "journalctl --user-unit raspi-camera -f",
+			"problemMatcher": []
+		}
+	]
+}

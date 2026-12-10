@@ -1,0 +1,2 @@
+# シェルスクリプトは Windows で編集しても LF のままにする(CRLF だとラズパイで動かない)
+*.sh text eol=lf

@@ -1,0 +1,28 @@
+{
+	// F5(デバッグなしなら Ctrl+F5)で実行すると、先に自動実行を止めてから動かす。
+	// 自動実行のプログラムがカメラや /dev/ttyAMA0 を使ったままだと、取り合いになるため。
+	// エディタ右上の ▷「Python ファイルの実行」では止まらないので注意。
+	// 自動実行に戻すときは、ラズパイを再起動するか、タスク「自動実行を再開」を実行する。
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "開いているファイルを実行(自動実行を停止)",
+			"type": "debugpy",
+			"request": "launch",
+			"program": "${file}",
+			"cwd": "${fileDirname}",
+			"console": "integratedTerminal",
+			"preLaunchTask": "自動実行を停止"
+		},
+		{
+			"name": "main.py --stream を実行(自動実行を停止)",
+			"type": "debugpy",
+			"request": "launch",
+			"program": "${workspaceFolder}/main/main.py",
+			"args": ["--stream"],
+			"cwd": "${workspaceFolder}/main",
+			"console": "integratedTerminal",
+			"preLaunchTask": "自動実行を停止"
+		}
+	]
+}
