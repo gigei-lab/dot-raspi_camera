@@ -12,6 +12,8 @@
 認識は合図と関係なく回し続け、合図には待たずに答える。
 文字とリングが両方見えたら文字を優先する。誤認識で値が揺れないよう、
 新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
+カメラの映像が止まったら(camera.CAPTURE_TIMEOUT_SEC 秒届かなければ)終了する。
+固まったまま「何もない」を返し続けないようにするため(自動実行なら systemd が3秒後にやり直す)。
 メインマイコン側のプログラム: stamp/src/raspi_camera.cpp (PlatformIO。返す文字を変えたら両方直すこと)
 
 使い方
@@ -23,6 +25,7 @@
 """
 import argparse
 import logging
+import os
 import signal
 import sys
 import threading
@@ -56,6 +59,7 @@ UNUSED = "-"        # 使っていないカメラの位置に入れる文字
 STABLE_FRAMES = 3   # 新しい結果がこのフレーム数続いたら、返す文字を切り替える
 LED_PIN = 17        # どれかのカメラが何か見つけている間、点灯する
 STREAM_PORT = 5000
+CLEANUP_TIMEOUT_SEC = 5.0  # 終了時の後片付けを待つ最大時間(止まったカメラは stop() から戻らないことがある)
 
 
 class SideState:
@@ -130,6 +134,22 @@ def annotate(side, letter_result, ring_res, reply):
     return img
 
 
+def close_all(cams, responder, led):
+    """カメラ・UART・LED を閉じる。CLEANUP_TIMEOUT_SEC 秒で終わらなければ False を返す
+    (止まったカメラは stop() から戻らないことがあり、待ち続けると終了できなくなるため)"""
+    def work():
+        # 確実に閉じられるものを先に閉じる
+        if responder is not None:
+            responder.close()
+        led.close()
+        camera.stop_all(cams)
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(CLEANUP_TIMEOUT_SEC)
+    return not t.is_alive()
+
+
 # ---------------- メイン ----------------
 def main():
     global latest_jpeg
@@ -138,7 +158,7 @@ def main():
     ap.add_argument("--nouart", action="store_true", help="UART を使わず、結果を表示するだけ")
     args = ap.parse_args()
 
-    # 自動実行(systemd)を止めたときも、finally でカメラ・UART・LED を閉じてから終わる
+    # 自動実行(systemd)を止めたときも、カメラ・UART・LED を閉じてから終わる(下の except SystemExit)
     signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
 
     states = {side: SideState() for side in CAMERAS}
@@ -161,11 +181,12 @@ def main():
 
     camera.start_all(cams)
     logger.info("開始しました。Ctrl+C で終了します")
+    exit_code = 0
     try:
         while True:
             views = []
             for side, cam in cams.items():
-                bgr = camera.shot(cam)
+                bgr = camera.shot(cam, side)
 
                 # リング(色)の認識
                 ring_res = ring_recognizer.analyze(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
@@ -194,15 +215,22 @@ def main():
                 if ok:
                     with jpeg_lock:
                         latest_jpeg = buf.tobytes()
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):  # Ctrl+C、または自動実行を止めた(SIGTERM)
         pass
-    finally:
-        camera.stop_all(cams)
-        if responder is not None:
-            responder.close()
-        led.close()
-        logger.info("終了しました")
+    except camera.CameraCaptureException as e:
+        logger.error(f"{e}。終了します")
+        exit_code = 1
+    except Exception:
+        logger.exception("予期しないエラーで終了します")
+        exit_code = 1
+
+    if not close_all(cams, responder, led):
+        logger.warning(f"後片付けが {CLEANUP_TIMEOUT_SEC:.0f} 秒で終わらないので、打ち切って終了します")
+        logging.shutdown()
+        os._exit(exit_code)  # 止まったカメラのスレッドが残っていても、すぐに終わる
+    logger.info("終了しました")
+    return exit_code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
