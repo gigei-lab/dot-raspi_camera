@@ -136,7 +136,8 @@ def render(rgb, bgr, res, shown, best):
             y += 18
         put(left, f"is_ring={rr.is_ring(res)}  spread {res['spread']:.1f}", (8, y), (255, 255, 255), 0.45)
     put(left, "result", (8, left.shape[0] - 10))
-    put(right, f"white mask (L>{rr.WHITE_L_MIN}, chroma<{rr.WHITE_CHROMA_MAX})", (8, right.shape[0] - 10))
+    l_thr, c_max = rr.white_thresholds(cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)[..., 0])
+    put(right, f"white mask (L>{l_thr:.0f}, chroma<{c_max:.1f})", (8, right.shape[0] - 10))
     return np.hstack([left, right])
 
 

@@ -29,8 +29,19 @@ UNKNOWN_DIST = 45            # 基準色との距離(Lab)がこれ以上なら�
 MIN_CONF = 0.5               # リングの多数決の割合がこれ未満なら unknown
 REFINE = True                # 中心・大きさの微調整を行う
 
-# 白(余白)の判定: Labの明るさとクロマ(彩度)
-WHITE_L_MIN = 110
+# 色の判定で、明るさ(L)の差をどれだけ重く数えるか(1 = 色み a・b と同じ重さ)。
+# 小さいほど、暗さや影で明るさが変わっても同じ色と判定しやすい。下げすぎると黒と灰色の区別が甘くなる
+L_WEIGHT = 0.5
+
+# 白(余白)の判定: Labの明るさ L とクロマ(彩度)。OpenCV の Lab は L も 0〜255
+# 明るさの閾値は画面の明るさに合わせて変える(少し暗くなっても白い紙を白とみなせるように):
+#   画面の明るい方から WHITE_L_PERCENTILE の位置の明るさ × WHITE_L_REL。
+#   ただし WHITE_L_MIN〜WHITE_L_MAX の範囲に収める(明るい場所では WHITE_L_MAX で、以前と同じ)
+WHITE_L_MIN = 40
+WHITE_L_MAX = 110
+WHITE_L_REL = 0.7
+WHITE_L_PERCENTILE = 90      # 90 = 明るい方から1割の位置
+# クロマの上限。暗いと色みも薄くなるので、明るさの閾値と同じ割合で下げる(明るい場所でこの値)
 WHITE_CHROMA_MAX = 18
 WHITE_REF = 240              # 白基準補正後の白の値
 # 的の外側の白い余白を調べる範囲(外周の何倍〜何倍か)
@@ -42,6 +53,9 @@ FIT_RATIO_MIN, FIT_RATIO_MAX = 0.85, 1.15  # 輪郭の面積 / 当てはめた�
 
 # リングとみなす条件(main.py は、リングとみなしたフレームでは文字を読まない)
 RING_MIN_KNOWN = 3           # 5本中、色が読めたリングがこの本数以上で、しかも2色以上あること
+# リング内の色のばらつき(spread)がこれ以下であること。本物の的はリングが1色に塗られているので小さい
+# (2026-12 の試験: 本物の的 6.5〜15.5(暗くしたりノイズを足したりしても)、的でない物 28〜33)
+RING_MAX_SPREAD = 22
 
 # 基準色(RGB)。実物を撮影して値を合わせてください(白基準補正後の色)
 PALETTE = {
@@ -54,6 +68,7 @@ PALETTE = {
 NAMES = list(PALETTE)
 PAL_LAB = cv2.cvtColor(np.array([[PALETTE[n] for n in NAMES]], np.uint8),
                        cv2.COLOR_RGB2LAB)[0].astype(np.float32)
+_LAB_W = np.array([L_WEIGHT, 1.0, 1.0], np.float32)  # 色の距離の重み(L, a, b)
 DRAW_BGR = {n: PALETTE[n][::-1] for n in NAMES}
 
 # リングの色ごとの価値。全リングの総和で送信する文字が決まる
@@ -78,11 +93,19 @@ def ring_code(colors):
 
 
 # ---------------- 1. 的の検出 ----------------
+def white_thresholds(L):
+    """白とみなす明るさの下限とクロマの上限を、画面の明るさから決める(L は Lab の L)"""
+    bright = float(np.percentile(L[::4, ::4], WHITE_L_PERCENTILE))  # 間引いて計算を軽くする
+    l_thr = min(max(WHITE_L_REL * bright, WHITE_L_MIN), WHITE_L_MAX)
+    return l_thr, WHITE_CHROMA_MAX * l_thr / WHITE_L_MAX
+
+
 def white_mask(rgb):
     lab = cv2.cvtColor(cv2.GaussianBlur(rgb, (3, 3), 0),
                        cv2.COLOR_RGB2LAB).astype(np.int16)
+    l_thr, c_max = white_thresholds(lab[..., 0])
     chroma = np.hypot(lab[..., 1] - 128, lab[..., 2] - 128)
-    return ((lab[..., 0] > WHITE_L_MIN) & (chroma < WHITE_CHROMA_MAX)).astype(np.uint8)
+    return ((lab[..., 0] > l_thr) & (chroma < c_max)).astype(np.uint8)
 
 
 def find_target(rgb, debug=None):
@@ -208,7 +231,7 @@ def analyze(rgb, refine=REFINE, debug=None):
     samples = read_lab(lab, pts)
 
     # 6. 判定: 各サンプルを最寄りの基準色に分類し、リングごとに多数決
-    d = np.linalg.norm(samples[:, :, None, :] - PAL_LAB[None, None, :, :], axis=-1)
+    d = np.linalg.norm((samples[:, :, None, :] - PAL_LAB[None, None, :, :]) * _LAB_W, axis=-1)
     idx = d.argmin(-1)
     unk = d.min(-1) > UNKNOWN_DIST
     colors, confs = [], []
@@ -230,9 +253,10 @@ def analyze(rgb, refine=REFINE, debug=None):
 def is_ring(res):
     """analyze() の結果がリング(多重円)らしいか。main.py は、リングらしいフレームでは文字を読まない
     (リングを文字と見間違えないように)。
+    リング内の色のばらつきが RING_MAX_SPREAD 以下で、しかも
     送信できる結果(h/s/u)が出たとき、または RING_MIN_KNOWN 本以上の色が読めて2色以上あるとき。
-    黒一色の塊(黒い物や文字を的と見間違えたもの)はリングとみなさない。"""
-    if res is None:
+    黒一色の塊(黒い物や文字を的と見間違えたもの)や、色がまだらな物はリングとみなさない。"""
+    if res is None or res["spread"] > RING_MAX_SPREAD:
         return False
     if res["code"] is not None:
         return True
