@@ -10,6 +10,11 @@ from ultralytics import YOLO
 MODEL_PATH = (Path(__file__).resolve().parent.parent
               / "functions" / "letter_recognition" / "yolov8n_test3_10_09_firstmodel" / "yolov8n.pt")
 CONF_THRESHOLD = 0.75  # 信頼度の閾値
+# YOLO に渡す画像の大きさ(長い辺のピクセル数。32 の倍数)。カメラの画像(640x480)をこの大きさに縮めて認識する。
+# 小さいほど計算が軽く、電力も減るが、遠くの小さい文字を見落としやすくなる。
+# 320 だと 640 の約 1/3 の時間で済む(2026-12 実測: 2コアで 73ms と 242ms)。
+# モデルは 640 で学習したので、見落としが多ければ 416 や 480、元に戻すなら 640 にする
+IMGSZ = 320
 
 # クラス名 → 送信する文字。ここにないクラス("False" など)は送らない
 CLASS_TO_CODE = {
@@ -20,15 +25,16 @@ CLASS_TO_CODE = {
 
 
 class LetterRecognizer:
-    def __init__(self, model_path=MODEL_PATH, conf=CONF_THRESHOLD):
+    def __init__(self, model_path=MODEL_PATH, conf=CONF_THRESHOLD, imgsz=IMGSZ):
         self.model = YOLO(str(model_path))
         self.conf = conf
+        self.imgsz = imgsz
 
     def analyze(self, bgr):
         """BGR画像から文字を検出する。
         返り値: (送信する文字 or None, クラス名 or None, 信頼度, YOLOの結果)
         送信対象の検出が複数あるときは、信頼度が最も高いものを採用する。"""
-        result = self.model(bgr, conf=self.conf, verbose=False)[0]
+        result = self.model(bgr, conf=self.conf, imgsz=self.imgsz, verbose=False)[0]
         best = (None, None, 0.0)
         for cls, conf in zip(result.boxes.cls.tolist(), result.boxes.conf.tolist()):
             name = result.names[int(cls)]
