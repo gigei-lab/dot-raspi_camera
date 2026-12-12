@@ -247,6 +247,15 @@ def result_text(res):
     return f"{'-'.join(x[:3] for x in res['colors'])}  sum={total}  send={code}"
 
 
+def put_text(img, text, org, color, scale=0.6):
+    """文字の後ろを黒く塗ってから書く(確認用の描画)。
+    太い黒文字に細い文字を重ねる縁取りは、OpenCV 5(ラズパイ)では太さで文字の幅が変わってずれるため"""
+    (w, h), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    x, y = org
+    cv2.rectangle(img, (x - 2, y - h - 3), (x + w + 2, y + base + 1), (0, 0, 0), -1)
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
+
+
 def draw(bgr, res):
     """確認用の描画(BGR画像に直接描く)"""
     (cx, cy), (w, h), ang = res["ellipse"]
@@ -261,8 +270,4 @@ def draw(bgr, res):
             cv2.circle(bgr, (int(round(p[0])), int(round(p[1]))), 2, (255, 255, 255), -1)
             cv2.circle(bgr, (int(round(p[0])), int(round(p[1]))), 1, col, -1)
     cv2.circle(bgr, (int(c[0]), int(c[1])), 3, (255, 0, 255), -1)
-    text = result_text(res)
-    cv2.putText(bgr, text, (8, 24),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
-    cv2.putText(bgr, text, (8, 24),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 255), 1, cv2.LINE_AA)
+    put_text(bgr, result_text(res), (8, 24), (0, 255, 255))
