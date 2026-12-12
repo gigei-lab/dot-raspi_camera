@@ -10,7 +10,8 @@
 左右の最新の結果をまとめて2文字 [左, 右] で返す(例: "hn" = 左 h、右 何もない)。
 使っていないカメラの位置には '-' を入れる。
 認識は合図と関係なく回し続け、合図には待たずに答える。
-文字とリングが両方見えたら文字を優先する。誤認識で値が揺れないよう、
+リングと認識したフレームでは文字を読まない(リングを文字と見間違えないように。ring_recognizer.is_ring)。
+誤認識で値が揺れないよう、
 新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
 カメラの映像が止まったら(camera.CAPTURE_TIMEOUT_SEC 秒届かなければ)終了する。
 固まったまま「何もない」を返し続けないようにするため(自動実行なら systemd が3秒後にやり直す)。
@@ -85,7 +86,7 @@ class SideState:
 
     def update(self, letter_code, ring_code):
         """このフレームの結果を入れる。返す文字が変わったら新しい文字を返す"""
-        code = letter_code or ring_code  # 文字を優先
+        code = letter_code or ring_code  # リングと認識したフレームでは letter_code は None
         if code == self._candidate:
             self._count += 1
         else:
@@ -136,9 +137,10 @@ def start_stream_server():
     logger.info(f"Stream: http://192.168.50.2:{STREAM_PORT}")
 
 
-def annotate(side, letter_result, ring_res, reply):
-    """確認用の画像: YOLO の検出枠 + リングのサンプル点 + カメラ名と返す文字"""
-    img = letter_result.plot()
+def annotate(side, bgr, letter_result, ring_res, reply):
+    """確認用の画像: YOLO の検出枠 + リングのサンプル点 + カメラ名と返す文字
+    (リングと認識して文字を読まなかったときは letter_result が None)"""
+    img = bgr.copy() if letter_result is None else letter_result.plot()
     if ring_res is not None:
         ring_recognizer.draw(img, ring_res)
     cv2.putText(img, f"{side}  reply={reply}", (8, img.shape[0] - 10),
@@ -225,8 +227,11 @@ def main():
                 ring_res = ring_recognizer.analyze(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
                 ring_code = None if ring_res is None else ring_res["code"]
 
-                # 文字の認識
-                letter_code, letter_name, letter_conf, letter_result = letter.analyze(bgr)
+                # 文字の認識。リングと認識したフレームでは読まない(リングを文字と見間違えないように)
+                if ring_recognizer.is_ring(ring_res):
+                    letter_code, letter_name, letter_conf, letter_result = None, None, 0.0, None
+                else:
+                    letter_code, letter_name, letter_conf, letter_result = letter.analyze(bgr)
 
                 if ring_res is not None:
                     logger.info(f"[{side}] ring  : {ring_recognizer.result_text(ring_res)}")
@@ -239,7 +244,7 @@ def main():
                     logger.info(f"[{side}] 返す文字: '{changed}'  (メインマイコンへ: '{combined_reply()}')")
 
                 if args.stream:
-                    views.append(annotate(side, letter_result, ring_res, states[side].reply()))
+                    views.append(annotate(side, bgr, letter_result, ring_res, states[side].reply()))
 
                 if shot_interval is not None:  # 省電力: 次の認識まで休む
                     rest = shot_interval - (time.monotonic() - shot_t0)

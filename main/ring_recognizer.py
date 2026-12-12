@@ -15,7 +15,8 @@
   6. 判定: リングごとに、全サンプルの多数決で色を決定(信頼度も出力)
   7. 送信する文字: 色の価値(黒赤黄緑青 = -2 -1 0 1 2)の総和が 2,1,0 なら h,s,u
 
-使い方: main.py から analyze() / draw() を呼ぶ
+使い方: main.py から analyze() / is_ring() / draw() を呼ぶ
+閾値の調整: ring_tune.py で値を見ながら合わせる(仕様書の「リング認識の調整」を参照)
 """
 import cv2
 import numpy as np
@@ -37,6 +38,10 @@ MARGIN_IN, MARGIN_OUT = 1.04, 1.15
 MARGIN_MIN_FRAC = 0.5        # この範囲の何割以上が白なら「的」とみなすか
 MIN_AREA = 1500              # 的とみなす最小面積[px]
 MAX_ASPECT = 3.0             # 楕円の長軸/短軸の上限(傾きの限界)
+FIT_RATIO_MIN, FIT_RATIO_MAX = 0.85, 1.15  # 輪郭の面積 / 当てはめた楕円の面積 の範囲(1 に近いほど楕円)
+
+# リングとみなす条件(main.py は、リングとみなしたフレームでは文字を読まない)
+RING_MIN_KNOWN = 3           # 5本中、色が読めたリングがこの本数以上で、しかも2色以上あること
 
 # 基準色(RGB)。実物を撮影して値を合わせてください(白基準補正後の色)
 PALETTE = {
@@ -80,41 +85,64 @@ def white_mask(rgb):
     return ((lab[..., 0] > WHITE_L_MIN) & (chroma < WHITE_CHROMA_MAX)).astype(np.uint8)
 
 
-def find_target(rgb):
-    """的の外周楕円と、周囲の白の代表色を返す。見つからなければ None。"""
+def find_target(rgb, debug=None):
+    """的の外周楕円と、周囲の白の代表色を返す。見つからなければ None。
+    debug にリストを渡すと、候補ごとの値と、的とみなさなかった理由を入れる(ring_tune.py 用)。"""
     H, W = rgb.shape[:2]
     wm = white_mask(rgb)
     mask = cv2.morphologyEx((1 - wm) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    # RETR_CCOMP: 白い部分の内側にある塊の輪郭も取る(親のない輪郭 = 塊の外周)。
+    # RETR_EXTERNAL だと、白い紙の周りが暗い(モニターの縁、暗い壁など)とき、
+    # 紙の上の的が「暗い塊の穴の中」になって探されなかった
+    contours, hier = cv2.findContours(mask, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    if hier is None:
+        return None
 
     best = None
-    for c in contours:
+    for c, hc in zip(contours, hier[0]):
+        if hc[3] != -1:  # 穴(白い部分)の輪郭は飛ばす
+            continue
         area = cv2.contourArea(c)
-        if len(c) < 20 or area < MIN_AREA or area > 0.8 * H * W:
-            continue
-        ell = cv2.fitEllipse(c)
-        (cx, cy), (w, h), ang = ell
-        lo, hi = min(w, h), max(w, h)
-        if lo <= 0 or hi / lo > MAX_ASPECT:
-            continue
-        ratio = area / (np.pi * w * h / 4)  # 輪郭が楕円にどれだけ一致するか
-        if not 0.85 < ratio < 1.15:
-            continue
-        # 外側の白い余白の確認
-        m_out = np.zeros((H, W), np.uint8)
-        m_in = np.zeros((H, W), np.uint8)
-        cv2.ellipse(m_out, ((cx, cy), (w * MARGIN_OUT, h * MARGIN_OUT), ang), 1, -1)
-        cv2.ellipse(m_in, ((cx, cy), (w * MARGIN_IN, h * MARGIN_IN), ang), 1, -1)
-        ann = (m_out > 0) & (m_in == 0)
-        if ann.sum() < 50:
-            continue
-        frac = float(wm[ann].mean())
-        if frac < MARGIN_MIN_FRAC:
-            continue
-        score = frac - abs(ratio - 1)
-        if best is None or score > best[0]:
-            white = np.median(rgb[ann & (wm > 0)], axis=0)
-            best = (score, ell, white)
+        info = None if debug is None else {"area": area, "contour": c}
+        reason = None
+        if len(c) < 20 or area < MIN_AREA:
+            reason = f"小さい(面積 < MIN_AREA={MIN_AREA})"
+        elif area > 0.8 * H * W:
+            reason = "大きすぎる(画面の8割以上)"
+        if reason is None:
+            ell = cv2.fitEllipse(c)
+            (cx, cy), (w, h), ang = ell
+            lo, hi = min(w, h), max(w, h)
+            aspect = hi / lo if lo > 0 else float("inf")
+            ratio = area / (np.pi * w * h / 4)  # 輪郭が楕円にどれだけ一致するか
+            if info is not None:
+                info.update(aspect=aspect, ratio=ratio)
+            if aspect > MAX_ASPECT:
+                reason = f"細長い(縦横比 > MAX_ASPECT={MAX_ASPECT})"
+            elif not FIT_RATIO_MIN < ratio < FIT_RATIO_MAX:
+                reason = f"楕円の形でない(一致度が {FIT_RATIO_MIN}〜{FIT_RATIO_MAX} の外)"
+        if reason is None:
+            # 外側の白い余白の確認
+            m_out = np.zeros((H, W), np.uint8)
+            m_in = np.zeros((H, W), np.uint8)
+            cv2.ellipse(m_out, ((cx, cy), (w * MARGIN_OUT, h * MARGIN_OUT), ang), 1, -1)
+            cv2.ellipse(m_in, ((cx, cy), (w * MARGIN_IN, h * MARGIN_IN), ang), 1, -1)
+            ann = (m_out > 0) & (m_in == 0)
+            frac = float(wm[ann].mean()) if ann.sum() >= 50 else 0.0
+            if info is not None:
+                info["margin"] = frac
+            if frac < MARGIN_MIN_FRAC:
+                reason = f"外側が白くない(白の割合 < MARGIN_MIN_FRAC={MARGIN_MIN_FRAC})"
+        if reason is None:
+            score = frac - abs(ratio - 1)
+            if info is not None:
+                info["score"] = score
+            if best is None or score > best[0]:
+                white = np.median(rgb[ann & (wm > 0)], axis=0)
+                best = (score, ell, white)
+        if info is not None:
+            info["reason"] = reason
+            debug.append(info)
     return None if best is None else (best[1], best[2])
 
 
@@ -150,8 +178,10 @@ def spread(samples):
 
 
 # ---------------- 全体の解析 ----------------
-def analyze(rgb, refine=REFINE):
-    found = find_target(rgb)
+def analyze(rgb, refine=REFINE, debug=None):
+    """的を探してリングの色を読む。的がなければ None。
+    debug にリストを渡すと、的の候補ごとの値を入れる(ring_tune.py 用)。"""
+    found = find_target(rgb, debug)
     if found is None:
         return None
     ell, white = found
@@ -163,10 +193,10 @@ def analyze(rgb, refine=REFINE):
 
     # 5. 中心・大きさの微調整
     best = (0.0, 0.0, 1.0)
+    best_cost = spread(read_lab(lab, sample_points(ell)))
     if refine:
         (cx, cy), (w, h), ang = ell
         step = max(1.0, 0.02 * max(w, h))
-        best_cost = spread(read_lab(lab, sample_points(ell)))
         for sc in (1.0, 0.97, 1.03):
             for dy in (-2 * step, -step, 0, step, 2 * step):
                 for dx in (-2 * step, -step, 0, step, 2 * step):
@@ -188,8 +218,26 @@ def analyze(rgb, refine=REFINE):
         colors.append(NAMES[int(votes.argmax())] if conf >= MIN_CONF else "unknown")
         confs.append(round(float(conf), 2))
     total, code = ring_code(colors)
+    # 調整用(ring_tune.py): リングごとの補正後の色(RGB の中央値)と、一番近い基準色までの距離(中央値)
+    ring_rgb = np.median(read_lab(norm, pts), axis=1)
+    dist = np.median(d.min(-1), axis=1)
     return dict(colors=colors, conf=confs, total=total, code=code,
-                pts=pts, idx=idx, unk=unk, ellipse=ell, shift=(dx, dy, sc))
+                pts=pts, idx=idx, unk=unk, ellipse=ell, shift=(dx, dy, sc),
+                white=white, spread=best_cost, ring_rgb=ring_rgb, dist=dist,
+                unknown_frac=unk.mean(axis=1))
+
+
+def is_ring(res):
+    """analyze() の結果がリング(多重円)らしいか。main.py は、リングらしいフレームでは文字を読まない
+    (リングを文字と見間違えないように)。
+    送信できる結果(h/s/u)が出たとき、または RING_MIN_KNOWN 本以上の色が読めて2色以上あるとき。
+    黒一色の塊(黒い物や文字を的と見間違えたもの)はリングとみなさない。"""
+    if res is None:
+        return False
+    if res["code"] is not None:
+        return True
+    known = [c for c in res["colors"] if c in COLOR_VALUE]
+    return len(known) >= RING_MIN_KNOWN and len(set(known)) >= 2
 
 
 def result_text(res):
