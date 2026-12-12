@@ -67,6 +67,11 @@ SPEED_LOG_SEC = 60         # 認識の速さをログに出す間隔
 # 1コアだと認識はカメラ1台あたり毎秒約1.5回に下がる(2026-12 実測)。
 # ただし 5V 5A でない電源では、1コアでもカメラ2台で落ちた(2026-12 実測)ので、まず電源を直すこと
 CPU_THREADS = None
+# 省電力: カメラ1台あたりの認識回数の上限(回/秒。None = 上限なし)
+# 認識の間に休みを入れて、電源が回復する時間をつくる。左右のカメラは交互に、等しい間隔で認識する。
+# 例: 1.0 なら左右とも毎秒1回まで(0.5秒ごとに左右どちらかを認識)。
+# 返す文字が切り替わるまで STABLE_FRAMES 回かかるので、1.0 だと約3秒遅れる
+MAX_RATE = None
 
 
 class SideState:
@@ -193,9 +198,15 @@ def main():
     if args.stream:
         start_stream_server()
 
+    # 電力のピークが重ならないよう、YOLO の最初の重い1回をカメラを動かす前に済ませる
+    letter.warmup((camera.SIZE[1], camera.SIZE[0], 3))
     camera.start_all(cams)
     logger.info("開始しました。Ctrl+C で終了します")
     exit_code = 0
+    # 1台を認識するごとに空ける最小の間隔(左右を交互に、等しい間隔で認識する)
+    shot_interval = None if MAX_RATE is None else 1.0 / (MAX_RATE * len(cams))
+    if MAX_RATE is not None:
+        logger.info(f"省電力: カメラ1台あたり 毎秒 {MAX_RATE} 回までに抑えます")
     loops, speed_t0 = 0, time.monotonic()
     try:
         while True:
@@ -207,6 +218,7 @@ def main():
 
             views = []
             for side, cam in cams.items():
+                shot_t0 = time.monotonic()
                 bgr = camera.shot(cam, side)
 
                 # リング(色)の認識
@@ -228,6 +240,11 @@ def main():
 
                 if args.stream:
                     views.append(annotate(side, letter_result, ring_res, states[side].reply()))
+
+                if shot_interval is not None:  # 省電力: 次の認識まで休む
+                    rest = shot_interval - (time.monotonic() - shot_t0)
+                    if rest > 0:
+                        time.sleep(rest)
 
             led.value = any(s.reply() != NOTHING for s in states.values())
 

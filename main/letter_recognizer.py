@@ -4,6 +4,7 @@
 """
 from pathlib import Path
 
+import numpy as np
 from ultralytics import YOLO
 
 # 学習済みモデル(functions/letter_recognition のものをそのまま使う)
@@ -29,6 +30,11 @@ class LetterRecognizer:
         self.model = YOLO(str(model_path))
         self.conf = conf
         self.imgsz = imgsz
+
+    def warmup(self, shape=(480, 640, 3)):
+        """黒い画像で1回認識しておく。最初の1回は準備のため重いので、
+        カメラを動かす前に済ませて、電力のピークが重ならないようにする"""
+        self.model(np.zeros(shape, np.uint8), conf=self.conf, imgsz=self.imgsz, verbose=False)
 
     def analyze(self, bgr):
         """BGR画像から文字を検出する。
