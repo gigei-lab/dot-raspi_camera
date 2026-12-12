@@ -48,6 +48,14 @@ WHITE_REF = 240              # 白基準補正後の白の値
 MARGIN_IN, MARGIN_OUT = 1.04, 1.15
 MARGIN_MIN_FRAC = 0.5        # この範囲の何割以上が白なら「的」とみなすか
 MIN_AREA = 1500              # 的とみなす最小面積[px](640x480 の画像のとき。画像が小さければ面積の割合で縮める)
+# 的とみなす最大面積(画面に対する割合)。的が近くて画面からはみ出していても、外側の白い余白が
+# 少しでも写っていれば読めるよう大きめにする(2026-12-13 に 0.8 から変更)
+MAX_AREA_FRAC = 0.95
+# 的が近くて画面の端で切れているときの扱い(2026-12-13 追加)
+#   画面の端に沿った輪郭は的の外周ではないので、楕円の当てはめに使わない(端から EDGE_PX 以内の点)。
+#   画面の外になるサンプル点は使わず、リングごとに MIN_VISIBLE 以上の点が画面の中にあれば読む
+EDGE_PX = 2
+MIN_VISIBLE = 0.25
 MAX_ASPECT = 3.0             # 楕円の長軸/短軸の上限(傾きの限界)
 FIT_RATIO_MIN, FIT_RATIO_MAX = 0.85, 1.15  # 輪郭の面積 / 当てはめた楕円の面積 の範囲(1 に近いほど楕円)
 
@@ -138,18 +146,34 @@ def find_target(rgb, debug=None):
         reason = None
         if len(c) < 20 or area < area_min:
             reason = f"小さい(面積 < {area_min:.0f}。MIN_AREA={MIN_AREA} は 640x480 のとき)"
-        elif area > 0.8 * H * W:
-            reason = "大きすぎる(画面の8割以上)"
+        elif area > MAX_AREA_FRAC * H * W:
+            reason = f"大きすぎる(画面の {MAX_AREA_FRAC:.0%} 以上)"
         if reason is None:
-            ell = cv2.fitEllipse(c)
+            # 画面の端で切れた的: 端に沿った輪郭は外周ではないので、楕円の当てはめに使わない
+            p = c[:, 0, :]
+            inner = ((p[:, 0] >= EDGE_PX) & (p[:, 0] < W - EDGE_PX)
+                     & (p[:, 1] >= EDGE_PX) & (p[:, 1] < H - EDGE_PX))
+            cut = not inner.all()
+            if inner.sum() < 20:
+                reason = "画面の端で切れすぎている"
+        if reason is None:
+            ell = cv2.fitEllipse(c[inner] if cut else c)
             (cx, cy), (w, h), ang = ell
             lo, hi = min(w, h), max(w, h)
             aspect = hi / lo if lo > 0 else float("inf")
-            ratio = area / (np.pi * w * h / 4)  # 輪郭が楕円にどれだけ一致するか
+            if not (0 <= cx < W and 0 <= cy < H):
+                aspect = float("inf")  # 中心が画面の外の的は読めない
+            # 輪郭が楕円にどれだけ一致するか。切れた的は、楕円の画面に写る部分の面積と比べる
+            ell_area = np.pi * w * h / 4
+            if cut and lo > 0 and np.isfinite(aspect):
+                m = np.zeros((H, W), np.uint8)
+                cv2.ellipse(m, ell, 1, -1)
+                ell_area = float(m.sum())
+            ratio = area / ell_area if ell_area > 0 else 0.0
             if info is not None:
-                info.update(aspect=aspect, ratio=ratio)
+                info.update(aspect=aspect, ratio=ratio, cut=cut)
             if aspect > MAX_ASPECT:
-                reason = f"細長い(縦横比 > MAX_ASPECT={MAX_ASPECT})"
+                reason = f"細長い(縦横比 > MAX_ASPECT={MAX_ASPECT})、または中心が画面の外"
             elif not FIT_RATIO_MIN < ratio < FIT_RATIO_MAX:
                 reason = f"楕円の形でない(一致度が {FIT_RATIO_MIN}〜{FIT_RATIO_MAX} の外)"
         if reason is None:
@@ -196,16 +220,27 @@ def sample_points(ell, dx=0.0, dy=0.0, scale=1.0):
 
 
 def read_lab(lab_img, pts):
+    """サンプル点の色 (N_RINGS, 点数, 3) と、点が画面の中にあるか (N_RINGS, 点数)。
+    画面の外の点は端の色が入るので、使うときは画面の中の点だけにする"""
     H, W = lab_img.shape[:2]
-    xs = np.clip(np.rint(pts[..., 0]).astype(int), 0, W - 1)
-    ys = np.clip(np.rint(pts[..., 1]).astype(int), 0, H - 1)
-    return lab_img[ys, xs]  # (N_RINGS, 点数, 3)
+    xi = np.rint(pts[..., 0]).astype(int)
+    yi = np.rint(pts[..., 1]).astype(int)
+    vis = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+    return lab_img[np.clip(yi, 0, H - 1), np.clip(xi, 0, W - 1)], vis
 
 
-def spread(samples):
-    """リング内の色のばらつき(小さいほど位置が合っている)"""
-    med = np.median(samples, axis=1, keepdims=True)
-    return float(np.abs(samples - med).sum(-1).mean())
+def spread(samples, vis):
+    """リング内の色のばらつき(小さいほど位置が合っている)。画面の中の点だけで計算する"""
+    if vis.all():
+        med = np.median(samples, axis=1, keepdims=True)
+        return float(np.abs(samples - med).sum(-1).mean())
+    total, n = 0.0, 0
+    for s, v in zip(samples, vis):  # 的が画面の端で切れているとき
+        s = s[v]
+        if len(s):
+            total += float(np.abs(s - np.median(s, axis=0)).sum())
+            n += len(s)
+    return total / n if n else float("inf")
 
 
 # ---------------- 全体の解析 ----------------
@@ -224,38 +259,47 @@ def analyze(rgb, refine=REFINE, debug=None):
 
     # 5. 中心・大きさの微調整
     best = (0.0, 0.0, 1.0)
-    best_cost = spread(read_lab(lab, sample_points(ell)))
+    best_cost = spread(*read_lab(lab, sample_points(ell)))
     if refine:
         (cx, cy), (w, h), ang = ell
         step = max(1.0, 0.02 * max(w, h))
         for sc in (1.0, 0.97, 1.03):
             for dy in (-2 * step, -step, 0, step, 2 * step):
                 for dx in (-2 * step, -step, 0, step, 2 * step):
-                    cost = spread(read_lab(lab, sample_points(ell, dx, dy, sc)))
+                    cost = spread(*read_lab(lab, sample_points(ell, dx, dy, sc)))
                     if cost < best_cost - 1e-6:
                         best_cost, best = cost, (dx, dy, sc)
     dx, dy, sc = best
     pts = sample_points(ell, dx, dy, sc)
-    samples = read_lab(lab, pts)
+    samples, vis = read_lab(lab, pts)
 
     # 6. 判定: 各サンプルを最寄りの基準色に分類し、リングごとに多数決
+    #    (画面の外の点は数えない。画面の中の点が MIN_VISIBLE 未満のリングは unknown)
     d = np.linalg.norm((samples[:, :, None, :] - PAL_LAB[None, None, :, :]) * _LAB_W, axis=-1)
     idx = d.argmin(-1)
-    unk = d.min(-1) > UNKNOWN_DIST
+    unk = (d.min(-1) > UNKNOWN_DIST) | ~vis
+    n_pts = idx.shape[1]
     colors, confs = [], []
     for k in range(N_RINGS):
         votes = np.bincount(idx[k][~unk[k]], minlength=len(NAMES))
-        conf = votes.max() / idx.shape[1]
+        n_vis = int(vis[k].sum())
+        conf = votes.max() / n_vis if n_vis >= MIN_VISIBLE * n_pts else 0.0
         colors.append(NAMES[int(votes.argmax())] if conf >= MIN_CONF else "unknown")
         confs.append(round(float(conf), 2))
     total, code = ring_code(colors)
     # 調整用(ring_tune.py): リングごとの補正後の色(RGB の中央値)と、一番近い基準色までの距離(中央値)
-    ring_rgb = np.median(read_lab(norm, pts), axis=1)
-    dist = np.median(d.min(-1), axis=1)
+    rgb_s = read_lab(norm, pts)[0]
+    dmin = d.min(-1)
+    ring_rgb = np.array([np.median(rgb_s[k][vis[k]], axis=0) if vis[k].any() else np.zeros(3)
+                         for k in range(N_RINGS)])
+    dist = np.array([np.median(dmin[k][vis[k]]) if vis[k].any() else np.inf
+                     for k in range(N_RINGS)])
+    unknown_frac = np.array([unk[k][vis[k]].mean() if vis[k].any() else 1.0
+                             for k in range(N_RINGS)])
     return dict(colors=colors, conf=confs, total=total, code=code,
-                pts=pts, idx=idx, unk=unk, ellipse=ell, shift=(dx, dy, sc),
+                pts=pts, idx=idx, unk=unk, vis=vis, ellipse=ell, shift=(dx, dy, sc),
                 white=white, spread=best_cost, ring_rgb=ring_rgb, dist=dist,
-                unknown_frac=unk.mean(axis=1))
+                unknown_frac=unknown_frac)
 
 
 def is_ring(res):
