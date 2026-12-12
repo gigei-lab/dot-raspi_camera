@@ -4,12 +4,19 @@
 """
 import time
 
+from libcamera import controls
 from picamera2 import Picamera2
 
 SIZE = (640, 480)
 SETTLE_SEC = 2.0  # 起動後、自動露出・ホワイトバランスが落ち着くまで待つ時間
 START_GAP_SEC = 1.0  # カメラを1台ずつ起動するときの間隔(同時に起動すると電力のピークが重なるため)
 CAPTURE_TIMEOUT_SEC = 3.0  # これだけ待っても映像が届かなければ、カメラが止まったとみなす
+# ピント合わせ(カメラモジュール3 = imx708 / imx708_wide のオートフォーカス)
+#   "continuous": 常に自動で合わせ続ける(壁までの距離が変わっても合う)
+#   数値: その距離[cm]に固定する(例: 20)。近い所はピントの合う範囲が狭く、20cm に固定すると 14cm や 33cm でぼける
+#   None: 何もしない(カメラの初期状態は 1m 先に固定で、近くの的がぼける)
+# 2026-12 に壁(約20cm)で比べた鮮明さ: 1m 固定 31、自動 1686、20cm 固定 1641、14cm 固定 329、33cm 固定 521
+FOCUS = "continuous"
 
 
 class CameraCaptureException(Exception):
@@ -24,15 +31,30 @@ def get_cam(camera_num: int) -> Picamera2:
     return camera
 
 
+def focus_controls(camera: Picamera2) -> dict:
+    """FOCUS に合わせたピントの設定。ピントを動かせないカメラなら空"""
+    if FOCUS is None or "AfMode" not in camera.camera_controls:
+        return {}
+    if FOCUS == "continuous":
+        return {"AfMode": controls.AfModeEnum.Continuous,
+                "AfRange": controls.AfRangeEnum.Full,   # 近くから遠くまで探す
+                "AfSpeed": controls.AfSpeedEnum.Fast}
+    return {"AfMode": controls.AfModeEnum.Manual, "LensPosition": 100.0 / FOCUS}  # 単位は 1/m
+
+
 def start_all(cameras: dict[str, Picamera2]):
     """全カメラを開始し、露出とホワイトバランスを固定する。
     リングの色認識は明るさの変化に弱いため、落ち着いたところで固定する
     (functions/cognitive_recognition の test.py と同じ扱い)。
-    電力のピークが重ならないよう、START_GAP_SEC 秒ずつ空けて1台ずつ起動する。"""
+    電力のピークが重ならないよう、START_GAP_SEC 秒ずつ空けて1台ずつ起動する。
+    ピントは FOCUS に合わせる(自動のときは、待っている間に合う)。"""
     for i, cam in enumerate(cameras.values()):
         if i > 0:
             time.sleep(START_GAP_SEC)
         cam.start()
+        focus = focus_controls(cam)
+        if focus:
+            cam.set_controls(focus)
     time.sleep(SETTLE_SEC)
     for cam in cameras.values():
         cam.set_controls({"AeEnable": False, "AwbEnable": False})
