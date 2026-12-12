@@ -5,12 +5,13 @@
   リング: 色の価値の総和が 2,1,0 → h,s,u   (ring_recognizer.py)
   何もない → n
 
-カメラ2台(左右)をラズパイにつなぎ、両方をラズパイで認識する(今は省電力のため左だけ。CAMERAS を参照)。
+カメラ2台(左右)をラズパイにつなぎ、両方をラズパイで認識する(CAMERAS)。
 メインマイコンとは UART 1本でつなぎ、メインマイコンが合図('A')を送ってきたら
 左右の最新の結果をまとめて2文字 [左, 右] で返す(例: "hn" = 左 h、右 何もない)。
 使っていないカメラの位置には '-' を入れる。
 認識は合図と関係なく回し続け、合図には待たずに答える。
 リングと認識したフレームでは文字を読まない(リングを文字と見間違えないように。ring_recognizer.is_ring)。
+リングと言い切れなくても色の付いた的が見えていれば、的の上の文字の検出は捨てる(ring_recognizer.is_target)。
 誤認識で値が揺れないよう、
 新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
 カメラの映像が止まったら(camera.CAPTURE_TIMEOUT_SEC 秒届かなければ)終了する。
@@ -48,10 +49,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
 
 # 使うカメラ。1台だけで試すときは、使わない方をコメントアウトする
 #   camera_num: Picamera2 のカメラ番号(どちらが左右になるかは実機で確認すること)
-# 省電力: 今(2026-12)は電源が弱いので、カメラ0(左)だけを使う。右の位置には UNUSED('-')を返す
+# 2026-12-13: ラズパイを外部電源にしたので、2台に戻した(電源が弱いときは右をコメントアウトする)
 CAMERAS = {
     "left": {"camera_num": 0},
-    # "right": {"camera_num": 1},
+    "right": {"camera_num": 1},
 }
 REPLY_ORDER = ("left", "right")  # メインマイコンに返す順番
 
@@ -70,12 +71,14 @@ SPEED_LOG_SEC = 60         # 認識の速さをログに出す間隔
 # 電源が弱いと、YOLO の負荷で電圧不足になりラズパイが落ちる。そのときは 1 や 2 にして負荷を下げる。
 # 1コアだと認識はカメラ1台あたり毎秒約1.5回に下がる(2026-12 実測)。
 # ただし 5V 5A でない電源では、1コアでもカメラ2台で落ちた(2026-12 実測)ので、まず電源を直すこと
+# 2026-12-13: 外部電源でも、YOLO が動く瞬間に電圧不足になったので 1 にした
+# (CPU 1.5GHz と合わせて。2コアにしても認識の速さは同じだった)
 CPU_THREADS = 1
 # 省電力: カメラ1台あたりの認識回数の上限(回/秒。None = 上限なし)
 # 認識の間に休みを入れて、電源が回復する時間をつくる。左右のカメラは交互に、等しい間隔で認識する。
 # 例: 1.0 なら左右とも毎秒1回まで(0.5秒ごとに左右どちらかを認識)。
 # 返す文字が切り替わるまで STABLE_FRAMES 回かかるので、1.0 だと約3秒遅れる
-MAX_RATE = 1.0
+MAX_RATE = None
 # 電圧不足の見張り: ラズパイが電圧不足を知らせたら、認識を UNDERVOLT_PAUSE_SEC 秒休み、
 # その後の認識の間隔を2倍にする(最大 UNDERVOLT_MAX_INTERVAL 秒)。負荷をすぐ下げて、電源ごと落ちるのを防ぐ。
 # 電圧不足のまま認識を続けると、数秒でラズパイが落ちる(2026-12 実測)
@@ -289,11 +292,15 @@ def main():
                 ring_res = ring_recognizer.analyze(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
                 ring_code = None if ring_res is None else ring_res["code"]
 
-                # 文字の認識。リングと認識したフレームでは読まない(リングを文字と見間違えないように)
+                # 文字の認識。リングと認識したフレームでは読まない(リングを文字と見間違えないように)。
+                # リングと言い切れなくても色の付いた的が見えていれば、的の上の文字の検出は捨てる
                 if ring_recognizer.is_ring(ring_res):
                     letter_code, letter_name, letter_conf, letter_result = None, None, 0.0, None
                 else:
-                    letter_code, letter_name, letter_conf, letter_result = letter.analyze(bgr)
+                    ignore = None
+                    if ring_recognizer.is_target(ring_res):
+                        ignore = lambda x, y: ring_recognizer.in_target(ring_res, x, y)
+                    letter_code, letter_name, letter_conf, letter_result = letter.analyze(bgr, ignore)
 
                 if ring_res is not None:
                     logger.info(f"[{side}] ring  : {ring_recognizer.result_text(ring_res)}")

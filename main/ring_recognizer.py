@@ -272,6 +272,34 @@ def is_ring(res):
     return len(known) >= RING_MIN_KNOWN and len(set(known)) >= 2
 
 
+# 文字の検出を捨てる範囲(main.py): 的とみなす条件と、的の外周の何倍までを的の範囲とするか
+# 黒い文字(Φ など)は白い紙の上で的と同じ形に見つかることがあるので、黒以外の色のリングが
+# TARGET_MIN_COLORS 本以上読めたときだけ「的」とみなす(本物の文字を捨てないように)
+TARGET_MIN_COLORS = 2
+TARGET_MARGIN = 1.1
+
+
+def is_target(res):
+    """analyze() の結果が、色の付いた的らしいか(黒以外の色のリングが TARGET_MIN_COLORS 本以上)。
+    is_ring() より緩い条件で、的の一部しか読めないときも含む"""
+    if res is None:
+        return False
+    colored = [c for c in res["colors"] if c in COLOR_VALUE and c != "black"]
+    return len(colored) >= TARGET_MIN_COLORS
+
+
+def in_target(res, x, y):
+    """点 (x, y) が的の範囲(外周の TARGET_MARGIN 倍の楕円)の中にあるか"""
+    (cx, cy), (w, h), ang = res["ellipse"]
+    dx, dy, sc = res["shift"]
+    a, b = w / 2 * sc * TARGET_MARGIN, h / 2 * sc * TARGET_MARGIN
+    t = np.deg2rad(ang)
+    px, py = x - (cx + dx), y - (cy + dy)
+    u = np.cos(t) * px + np.sin(t) * py    # 楕円の軸に合わせて回す
+    v = -np.sin(t) * px + np.cos(t) * py
+    return (u / a) ** 2 + (v / b) ** 2 <= 1.0
+
+
 def result_text(res):
     """表示用: 色の並び・総和・送信する文字"""
     total = "?" if res["total"] is None else res["total"]
