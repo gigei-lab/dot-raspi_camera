@@ -28,8 +28,10 @@ bash autostart/install.sh
 | 動いているか見る | `systemctl --user status raspi-camera` |
 | print の出力(ログ)を見る | `journalctl --user-unit raspi-camera -f` |
 | 止める | `systemctl --user stop raspi-camera` |
-| 再開する | `systemctl --user start raspi-camera`(再起動しても戻る) |
-| 自動実行をやめる | `bash autostart/uninstall.sh` |
+| 再開する | `systemctl --user start raspi-camera` |
+| 電源を入れても動かないようにする | `systemctl --user disable --now raspi-camera`(タスク「自動実行を無効にする」) |
+| 電源を入れたら動くように戻す | `systemctl --user enable raspi-camera`(タスク「自動実行を有効にする」) |
+| 自動実行の登録を消す | `bash autostart/uninstall.sh` |
 
 ### VS Code で開発するとき
 
@@ -39,7 +41,9 @@ bash autostart/install.sh
 - ファイルを開いて **F5**(デバッグなしなら Ctrl+F5)で実行すると、先に自動実行を止めてから動く(OpenMV IDE と同じ)。
 - エディタ右上の ▷「Python ファイルの実行」では止まらないので使わない。
 - 自動実行に戻すときは、ラズパイを再起動するか、「ターミナル」→「タスクの実行」→「自動実行を再開」。
-  止まるのはその起動中だけなので、電源を入れ直せば必ず自動実行に戻る。
+  止まるのはその起動中だけなので、自動実行が有効なら、電源を入れ直せば自動実行に戻る。
+- 電源を入れ直しても動かないようにしたいときは、タスク「自動実行を無効にする」。戻すときは「自動実行を有効にする」。
+- **今(2026-12)は電源が弱いため、自動実行を無効にしてある**(main/仕様書.md の 5章・7章を参照)。
 
 ### 注意
 

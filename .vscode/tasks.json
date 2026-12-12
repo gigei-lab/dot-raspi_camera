@@ -18,6 +18,20 @@
 			"problemMatcher": []
 		},
 		{
+			// 電源を入れても動かないようにする(今動いているものも止める)。戻すまで電源を入れ直しても動かない
+			"label": "自動実行を無効にする",
+			"type": "shell",
+			"command": "systemctl --user disable --now raspi-camera && echo '自動実行を無効にしました。電源を入れても main.py は動きません(戻すにはタスク「自動実行を有効にする」)'",
+			"problemMatcher": []
+		},
+		{
+			// 次に電源を入れたときから動くようにする(今すぐは動かさない。すぐ動かすならタスク「自動実行を再開」)
+			"label": "自動実行を有効にする",
+			"type": "shell",
+			"command": "systemctl --user enable raspi-camera && echo '自動実行を有効にしました。次に電源を入れたときから main.py が動きます(今すぐ動かすならタスク「自動実行を再開」)'",
+			"problemMatcher": []
+		},
+		{
 			"label": "自動実行のログを見る",
 			"type": "shell",
 			"command": "journalctl --user-unit raspi-camera -f",
