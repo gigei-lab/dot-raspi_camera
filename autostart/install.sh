@@ -22,13 +22,20 @@ if [ ! -f "$MAIN_DIR/main.py" ]; then
   exit 1
 fi
 
-# 使う Python: リポジトリに仮想環境があればそちら、なければシステムの python3
-if [ -x "$REPO_DIR/.venv/bin/python" ]; then
-  PYTHON="$REPO_DIR/.venv/bin/python"
-elif [ -x "$REPO_DIR/venv/bin/python" ]; then
-  PYTHON="$REPO_DIR/venv/bin/python"
-else
+# 使う Python: 仮想環境があればそちら(リポジトリの .venv → venv → ~/myenv の順)、なければシステムの python3
+# (OpenCV などは ~/myenv に入れてあるので、システムの python3 では import cv2 で落ちる)
+PYTHON=""
+for venv in "$REPO_DIR/.venv" "$REPO_DIR/venv" "$HOME/myenv"; do
+  if [ -x "$venv/bin/python" ]; then
+    PYTHON="$venv/bin/python"
+    break
+  fi
+done
+if [ -z "$PYTHON" ]; then
   PYTHON="$(command -v python3)"
+fi
+if ! "$PYTHON" -c "import cv2" 2> /dev/null; then
+  echo "注意: $PYTHON では import cv2 ができません。このままだと main.py が起動してすぐ落ちます" >&2
 fi
 
 # カメラ(video)・UART(dialout)・GPIO(gpio)を使えるようにする
