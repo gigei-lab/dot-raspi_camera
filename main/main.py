@@ -60,6 +60,13 @@ STABLE_FRAMES = 3   # 新しい結果がこのフレーム数続いたら、返�
 LED_PIN = 17        # どれかのカメラが何か見つけている間、点灯する
 STREAM_PORT = 5000
 CLEANUP_TIMEOUT_SEC = 5.0  # 終了時の後片付けを待つ最大時間(止まったカメラは stop() から戻らないことがある)
+SPEED_LOG_SEC = 60         # 認識の速さをログに出す間隔
+
+# 省電力: YOLO と OpenCV が使う CPU のコア数(None = 全コア)
+# 電源が弱いと、YOLO の負荷で電圧不足になりラズパイが落ちる。そのときは 1 や 2 にして負荷を下げる。
+# 1コアだと認識はカメラ1台あたり毎秒約1.5回に下がる(2026-12 実測)。
+# ただし 5V 5A でない電源では、1コアでもカメラ2台で落ちた(2026-12 実測)ので、まず電源を直すこと
+CPU_THREADS = None
 
 
 class SideState:
@@ -173,6 +180,13 @@ def main():
         responder = UartResponder(UART_PORT, REQUEST, combined_reply)
         logger.info(f"{UART_PORT} で合図 '{REQUEST}' を待ちます(返す順: {', '.join(REPLY_ORDER)})")
 
+    if CPU_THREADS is not None:
+        import torch
+        torch.set_num_threads(CPU_THREADS)
+        torch.set_num_interop_threads(CPU_THREADS)
+        cv2.setNumThreads(CPU_THREADS)
+        logger.info(f"省電力: CPU を {CPU_THREADS} コアだけ使います")
+
     led = LED(LED_PIN)
     letter = LetterRecognizer()
     cams = {side: camera.get_cam(cfg["camera_num"]) for side, cfg in CAMERAS.items()}
@@ -182,8 +196,15 @@ def main():
     camera.start_all(cams)
     logger.info("開始しました。Ctrl+C で終了します")
     exit_code = 0
+    loops, speed_t0 = 0, time.monotonic()
     try:
         while True:
+            loops += 1
+            elapsed = time.monotonic() - speed_t0
+            if elapsed >= SPEED_LOG_SEC:
+                logger.info(f"認識の速さ: カメラ1台あたり 毎秒 {(loops - 1) / elapsed:.1f} 回")
+                loops, speed_t0 = 1, time.monotonic()
+
             views = []
             for side, cam in cams.items():
                 bgr = camera.shot(cam, side)
