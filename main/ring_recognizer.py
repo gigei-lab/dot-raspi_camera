@@ -63,7 +63,9 @@ PALETTE = {
     "red": (200, 40, 40),
     "black": (25, 25, 25),
     "yellow": (230, 210, 50),
-    "cyan": (100, 200, 230),  # 水色
+    # 青。実物の的は濃い青だった(2026-12 に ring_tune.py で測定: 右 (0,124,219)、左 (0,101,216) の平均)。
+    # 以前の (100,200,230)(明るい水色)では距離が 52〜73 になり、不明になっていた
+    "cyan": (0, 112, 218),
 }
 NAMES = list(PALETTE)
 PAL_LAB = cv2.cvtColor(np.array([[PALETTE[n] for n in NAMES]], np.uint8),
