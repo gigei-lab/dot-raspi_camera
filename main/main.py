@@ -17,10 +17,11 @@
 固まったまま「何もない」を返し続けないようにするため(自動実行なら systemd が3秒後にやり直す)。
 メインマイコン側のプログラム: stamp/src/raspi_camera.cpp (PlatformIO。返す文字を変えたら両方直すこと)
 
-使い方
-  python3 main.py              # 通常
-  python3 main.py --stream     # ブラウザで映像確認 http://192.168.50.2:5000
-  python3 main.py --nouart     # メインマイコンをつながずに試す(結果を表示するだけ)
+使い方(OpenCV などは ~/myenv に入れてあるので、その python で実行する)
+  ~/myenv/bin/python main.py              # 通常
+  ~/myenv/bin/python main.py --stream     # ブラウザで映像確認 http://192.168.50.2:5000
+  ~/myenv/bin/python main.py --nouart     # メインマイコンをつながずに試す(結果を表示するだけ)
+リングの閾値の調整: ring_tune.py (仕様書.md の 2章「リング認識の調整」)
 
 電源を入れたら自動で実行する設定: autostart/install.sh (README.md を参照)
 """
@@ -121,10 +122,12 @@ def start_stream_server():
         return '<img src="/stream" style="max-width:100%">'
 
     def generate():
+        sent = None
         while True:
             with jpeg_lock:
                 jpeg = latest_jpeg
-            if jpeg is not None:
+            if jpeg is not None and jpeg is not sent:  # 新しい画像のときだけ送る(通信と CPU の節約)
+                sent = jpeg
                 yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n"
             time.sleep(0.03)
 

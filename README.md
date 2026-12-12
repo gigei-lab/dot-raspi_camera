@@ -2,7 +2,7 @@
 
 ```
 functions/   部分ごとのプログラム(リング認識・文字認識・通信・走行テストなど)
-main/        統合したプログラム(ラズパイで python3 main.py を実行)
+main/        統合したプログラム(ラズパイで ~/myenv/bin/python main.py を実行。リングの調整用に ring_tune.py)
 stamp/       ラズパイとの通信部分(メインマイコンに組み込む raspi_camera.h/.cpp と動作確認用の main.cpp。PlatformIO)
 autostart/   電源を入れたら main/main.py を自動で実行する設定(install.sh / uninstall.sh)
 .vscode/     F5 で実行すると自動実行を止めてから動かす設定(launch.json / tasks.json)
@@ -54,11 +54,14 @@ bash autostart/install.sh
 
 ## GitHub への反映
 
-ラズパイをSSHで接続してgitでコミットしただけでは、ラズパイはオフラインのためまだgithubには上がっていない。そのため、以下をpowershellで実行する
+ラズパイはインターネットにつながっていないので、ラズパイでコミットしただけでは GitHub には上がらない。
+ラズパイで変更をコミットしてから、Windows の PowerShell で次を実行する。
 
-※まずは変更をcommitしておく
+```powershell
 cd "C:\Users\ykouk\OneDrive\Desktop\Robocup\program\dot-raspi_camera"
 git pull raspi main
 git push
+```
 
+タグ(例: 安定動作版の `v1.0`)も上げるときは、続けて `git fetch raspi --tags` → `git push origin --tags`。
 
