@@ -5,7 +5,7 @@
   リング: 色の価値の総和が 2,1,0 → h,s,u   (ring_recognizer.py)
   何もない → n
 
-カメラ2台(左右)をラズパイにつなぎ、両方をラズパイで認識する。
+カメラ2台(左右)をラズパイにつなぎ、両方をラズパイで認識する(今は省電力のため左だけ。CAMERAS を参照)。
 メインマイコンとは UART 1本でつなぎ、メインマイコンが合図('A')を送ってきたら
 左右の最新の結果をまとめて2文字 [左, 右] で返す(例: "hn" = 左 h、右 何もない)。
 使っていないカメラの位置には '-' を入れる。
@@ -26,6 +26,7 @@
 電源を入れたら自動で実行する設定: autostart/install.sh (README.md を参照)
 """
 import argparse
+import glob
 import logging
 import os
 import signal
@@ -47,9 +48,10 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s",
 
 # 使うカメラ。1台だけで試すときは、使わない方をコメントアウトする
 #   camera_num: Picamera2 のカメラ番号(どちらが左右になるかは実機で確認すること)
+# 省電力: 今(2026-12)は電源が弱いので、カメラ0(左)だけを使う。右の位置には UNUSED('-')を返す
 CAMERAS = {
     "left": {"camera_num": 0},
-    "right": {"camera_num": 1},
+    # "right": {"camera_num": 1},
 }
 REPLY_ORDER = ("left", "right")  # メインマイコンに返す順番
 
@@ -68,12 +70,17 @@ SPEED_LOG_SEC = 60         # 認識の速さをログに出す間隔
 # 電源が弱いと、YOLO の負荷で電圧不足になりラズパイが落ちる。そのときは 1 や 2 にして負荷を下げる。
 # 1コアだと認識はカメラ1台あたり毎秒約1.5回に下がる(2026-12 実測)。
 # ただし 5V 5A でない電源では、1コアでもカメラ2台で落ちた(2026-12 実測)ので、まず電源を直すこと
-CPU_THREADS = None
+CPU_THREADS = 1
 # 省電力: カメラ1台あたりの認識回数の上限(回/秒。None = 上限なし)
 # 認識の間に休みを入れて、電源が回復する時間をつくる。左右のカメラは交互に、等しい間隔で認識する。
 # 例: 1.0 なら左右とも毎秒1回まで(0.5秒ごとに左右どちらかを認識)。
 # 返す文字が切り替わるまで STABLE_FRAMES 回かかるので、1.0 だと約3秒遅れる
-MAX_RATE = None
+MAX_RATE = 1.0
+# 電圧不足の見張り: ラズパイが電圧不足を知らせたら、認識を UNDERVOLT_PAUSE_SEC 秒休み、
+# その後の認識の間隔を2倍にする(最大 UNDERVOLT_MAX_INTERVAL 秒)。負荷をすぐ下げて、電源ごと落ちるのを防ぐ。
+# 電圧不足のまま認識を続けると、数秒でラズパイが落ちる(2026-12 実測)
+UNDERVOLT_PAUSE_SEC = 3.0
+UNDERVOLT_MAX_INTERVAL = 4.0
 
 
 class SideState:
@@ -104,6 +111,33 @@ class SideState:
     def reply(self):
         with self._lock:
             return self._reply
+
+
+class UndervoltWatch:
+    """ラズパイの電圧不足の知らせ(hwmon rpi_volt の in0_lcrit_alarm)を読む。見つからなければ何もしない"""
+
+    def __init__(self):
+        self.path = None
+        for d in sorted(glob.glob("/sys/class/hwmon/hwmon*")):
+            try:
+                with open(f"{d}/name") as f:
+                    if f.read().strip() == "rpi_volt":
+                        self.path = f"{d}/in0_lcrit_alarm"
+                        break
+            except OSError:
+                pass
+        if self.path is None:
+            logger.warning("電圧不足の知らせを読めないので、見張りはしません")
+
+    def now(self):
+        """今、電圧不足なら True"""
+        if self.path is None:
+            return False
+        try:
+            with open(self.path) as f:
+                return f.read().strip() == "1"
+        except OSError:
+            return False
 
 
 # ---------------- ブラウザ配信(--stream のときのみ) ----------------
@@ -212,9 +246,19 @@ def main():
     shot_interval = None if MAX_RATE is None else 1.0 / (MAX_RATE * len(cams))
     if MAX_RATE is not None:
         logger.info(f"省電力: カメラ1台あたり 毎秒 {MAX_RATE} 回までに抑えます")
+    undervolt = UndervoltWatch()
     loops, speed_t0 = 0, time.monotonic()
     try:
         while True:
+            if undervolt.now():  # 電圧不足: 負荷を止めて休み、その後はゆっくり認識する
+                shot_interval = min(UNDERVOLT_MAX_INTERVAL,
+                                    2 * (shot_interval or 1.0 / len(cams)))
+                logger.warning(f"電圧不足です。{UNDERVOLT_PAUSE_SEC:.0f} 秒休み、その後は "
+                               f"{shot_interval:.1f} 秒ごとに認識します(電源を確認してください)")
+                time.sleep(UNDERVOLT_PAUSE_SEC)
+                loops, speed_t0 = 0, time.monotonic()
+                continue
+
             loops += 1
             elapsed = time.monotonic() - speed_t0
             if elapsed >= SPEED_LOG_SEC:

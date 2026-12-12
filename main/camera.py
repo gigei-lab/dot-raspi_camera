@@ -7,7 +7,11 @@ import time
 from libcamera import controls
 from picamera2 import Picamera2
 
-SIZE = (640, 480)
+# 省電力: 画像の大きさと、カメラが1秒に撮る枚数。小さく・少なくするほど、カメラと画像処理の電力が減る。
+# (2026-12 に電源が弱いため 640x480 から下げた。遠くの的や小さい文字は見落としやすくなる。
+#  電源を替えたら (640, 480) に戻してよい。FPS は認識の回数(main.py の MAX_RATE)より多ければ足りる)
+SIZE = (320, 240)
+FPS = 10  # 何もしないと Picamera2 は毎秒約20枚撮る
 SETTLE_SEC = 2.0  # 起動後、自動露出・ホワイトバランスが落ち着くまで待つ時間
 START_GAP_SEC = 1.0  # カメラを1台ずつ起動するときの間隔(同時に起動すると電力のピークが重なるため)
 CAPTURE_TIMEOUT_SEC = 3.0  # これだけ待っても映像が届かなければ、カメラが止まったとみなす
@@ -26,8 +30,10 @@ class CameraCaptureException(Exception):
 def get_cam(camera_num: int) -> Picamera2:
     """camera_num 番のカメラを初期化して返す(撮影はまだ開始しない)。"""
     camera = Picamera2(camera_num)
+    frame_us = int(1_000_000 / FPS)
     camera.configure(camera.create_preview_configuration(
-        main={"size": SIZE, "format": "RGB888"}))
+        main={"size": SIZE, "format": "RGB888"},
+        controls={"FrameDurationLimits": (frame_us, frame_us)}))
     return camera
 
 

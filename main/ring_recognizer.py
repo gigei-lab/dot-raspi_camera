@@ -47,7 +47,7 @@ WHITE_REF = 240              # 白基準補正後の白の値
 # 的の外側の白い余白を調べる範囲(外周の何倍〜何倍か)
 MARGIN_IN, MARGIN_OUT = 1.04, 1.15
 MARGIN_MIN_FRAC = 0.5        # この範囲の何割以上が白なら「的」とみなすか
-MIN_AREA = 1500              # 的とみなす最小面積[px]
+MIN_AREA = 1500              # 的とみなす最小面積[px](640x480 の画像のとき。画像が小さければ面積の割合で縮める)
 MAX_ASPECT = 3.0             # 楕円の長軸/短軸の上限(傾きの限界)
 FIT_RATIO_MIN, FIT_RATIO_MAX = 0.85, 1.15  # 輪郭の面積 / 当てはめた楕円の面積 の範囲(1 に近いほど楕円)
 
@@ -95,6 +95,11 @@ def ring_code(colors):
 
 
 # ---------------- 1. 的の検出 ----------------
+def min_area(H, W):
+    """この大きさの画像での、的とみなす最小面積[px](MIN_AREA は 640x480 のときの値)"""
+    return MIN_AREA * (H * W) / (640 * 480)
+
+
 def white_thresholds(L):
     """白とみなす明るさの下限とクロマの上限を、画面の明るさから決める(L は Lab の L)"""
     bright = float(np.percentile(L[::4, ::4], WHITE_L_PERCENTILE))  # 間引いて計算を軽くする
@@ -114,6 +119,7 @@ def find_target(rgb, debug=None):
     """的の外周楕円と、周囲の白の代表色を返す。見つからなければ None。
     debug にリストを渡すと、候補ごとの値と、的とみなさなかった理由を入れる(ring_tune.py 用)。"""
     H, W = rgb.shape[:2]
+    area_min = min_area(H, W)
     wm = white_mask(rgb)
     mask = cv2.morphologyEx((1 - wm) * 255, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     # RETR_CCOMP: 白い部分の内側にある塊の輪郭も取る(親のない輪郭 = 塊の外周)。
@@ -130,8 +136,8 @@ def find_target(rgb, debug=None):
         area = cv2.contourArea(c)
         info = None if debug is None else {"area": area, "contour": c}
         reason = None
-        if len(c) < 20 or area < MIN_AREA:
-            reason = f"小さい(面積 < MIN_AREA={MIN_AREA})"
+        if len(c) < 20 or area < area_min:
+            reason = f"小さい(面積 < {area_min:.0f}。MIN_AREA={MIN_AREA} は 640x480 のとき)"
         elif area > 0.8 * H * W:
             reason = "大きすぎる(画面の8割以上)"
         if reason is None:

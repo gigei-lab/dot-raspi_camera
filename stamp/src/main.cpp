@@ -9,7 +9,7 @@
 #include "raspi_camera.h"
 
 // デバッグ表示用のシリアル(PCのシリアルモニタ)。
-// このボード設定では Serial が UART0(ピン43/44 = ラズパイと同じ)になるため、USB 側を使う
+// このボード設定では Serial が UART0(ピン43/44)になるため、USB 側を使う
 #if ARDUINO_USB_CDC_ON_BOOT
 #define DebugSerial Serial
 #else
@@ -17,11 +17,13 @@
 #endif
 
 // ================= 設定 =================
-#define PI_RX_PIN  44    // ラズパイと接続(受信テスト用プログラムで動作確認済みの配線)
-#define PI_TX_PIN  43
+// ラズパイと接続(TX と RX は交差: G9 → ラズパイ ピン10(GPIO15 RX)、G10 ← ラズパイ ピン8(GPIO14 TX)、GND どうしもつなぐ)
+// 本番の dot_stamp と同じピン。ESP32-S3 はどのピンでも UART にできる。以前は RX=44 / TX=43 で動作確認した
+#define PI_RX_PIN  10
+#define PI_TX_PIN  9
 #define LED_PIN    21    // 本体フルカラーLED(G21)
 #define NUM_LEDS   1
-const uint8_t LED_BRIGHTNESS = 32;
+const uint8_t LED_BRIGHTNESS = 32;  
 
 RaspiCamera cam;
 CRGB leds[NUM_LEDS];
@@ -59,8 +61,11 @@ void setup() {
   FastLED.setBrightness(LED_BRIGHTNESS);
   leds[0] = CRGB::Yellow;  // 起動の合図
   FastLED.show();
-  delay(50);
-  DebugSerial.println("start");
+  // リセット直後の表示がシリアルモニタにつながる前に流れてしまわないよう、少し待つ
+  uint32_t t0 = millis();
+  while (!DebugSerial && millis() - t0 < 2000) delay(10);
+  DebugSerial.printf("start  ラズパイとの通信: TX=G%d → ラズパイ ピン10、RX=G%d ← ラズパイ ピン8\n",
+                     PI_TX_PIN, PI_RX_PIN);
 }
 
 void loop() {
@@ -69,6 +74,12 @@ void loop() {
     DebugSerial.printf("L:%c R:%c%s\n", l ? l : '-', r ? r : '-',
                        cam.connected() ? "" : "  (ラズパイから返事なし)");
     read_camera(l, r);
+  }
+  // 動いていることが分かるよう、返事がない間は3秒ごとに表示する
+  static uint32_t lastAlive = 0;
+  if (!cam.connected() && millis() - lastAlive >= 3000) {
+    lastAlive = millis();
+    DebugSerial.printf("合図 'A' を送っています(TX=G%d)。ラズパイから返事なし\n", PI_TX_PIN);
   }
   // ここにメインマイコンの他の処理を書いても、通信は止まらない
 }

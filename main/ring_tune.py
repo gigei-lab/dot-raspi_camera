@@ -46,7 +46,8 @@ def examine(rgb):
     res = rr.analyze(rgb, debug=debug)
     ok = [c for c in debug if c["reason"] is None]
     best = max(ok, key=lambda c: c["score"]) if ok else None
-    shown = [c for c in sorted(debug, key=lambda c: -c["area"]) if c["area"] >= rr.MIN_AREA / 2][:12]
+    area_min = rr.min_area(*rgb.shape[:2])
+    shown = [c for c in sorted(debug, key=lambda c: -c["area"]) if c["area"] >= area_min / 2][:12]
     return res, shown, best
 
 
