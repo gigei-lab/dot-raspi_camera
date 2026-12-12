@@ -1,4 +1,4 @@
-// ラズパイ(カメラ2台)との通信の動作確認用プログラム(M5StampS3)
+// ラズパイ(カメラ2台)との通信の動作確認用プログラム(M5StampS3 / M5StampS3A)
 // メインマイコンのプログラムには raspi_camera.h / raspi_camera.cpp を組み込み、
 // このファイルの setup() / loop() と同じように呼び出す。
 //
@@ -21,7 +21,14 @@
 // 本番の dot_stamp と同じピン。ESP32-S3 はどのピンでも UART にできる。以前は RX=44 / TX=43 で動作確認した
 #define PI_RX_PIN  10
 #define PI_TX_PIN  9
+// 配線の確認モード(1 にすると UART を使わない)。
+//   TX のピンを 0.5秒ごとに HIGH/LOW に切り替え(ラズパイのピン10 で読める)、
+//   RX のピンの状態を LED に出す(HIGH = 緑、LOW = 赤。ラズパイのピン8 を切り替えると色が変わる)。
+//   ふだんは 0 にしておく
+#define PIN_TEST   0
 #define LED_PIN    21    // 本体フルカラーLED(G21)
+// StampS3A は LED の電源を G38(LED_EN)で入れる(HIGH で点く)。StampS3 は電源が入るとすぐ点くので要らないが、あっても困らない
+#define LED_EN_PIN 38
 #define NUM_LEDS   1
 const uint8_t LED_BRIGHTNESS = 32;  
 
@@ -53,12 +60,42 @@ void read_camera(char l, char r) {
   FastLED.show();
 }
 
+// 本体LEDの準備(StampS3A では先に LED の電源を入れる)
+void led_begin() {
+  pinMode(LED_EN_PIN, OUTPUT);
+  digitalWrite(LED_EN_PIN, HIGH);
+  FastLED.addLeds<WS2812B, LED_PIN, GRB>(leds, NUM_LEDS);
+  FastLED.setBrightness(LED_BRIGHTNESS);
+}
+
+#if PIN_TEST
+void setup() {
+  DebugSerial.begin(115200);
+  pinMode(PI_TX_PIN, OUTPUT);
+  pinMode(PI_RX_PIN, INPUT_PULLDOWN);  // 何もつながっていなければ LOW(赤)
+  led_begin();
+}
+
+void loop() {
+  static bool tx = false;
+  static uint32_t last = 0;
+  if (millis() - last >= 500) {
+    last = millis();
+    tx = !tx;
+    digitalWrite(PI_TX_PIN, tx);
+    bool rx = digitalRead(PI_RX_PIN);
+    leds[0] = rx ? CRGB::Green : CRGB::Red;
+    FastLED.show();
+    DebugSerial.printf("配線の確認: G%d(TX) を %s にした  G%d(RX) は %s\n",
+                       PI_TX_PIN, tx ? "HIGH" : "LOW ", PI_RX_PIN, rx ? "HIGH" : "LOW");
+  }
+}
+#else
 void setup() {
   DebugSerial.begin(115200);
   cam.begin(Serial2, PI_RX_PIN, PI_TX_PIN);
 
-  FastLED.addLeds<WS2812B, LED_PIN, GRB>(leds, NUM_LEDS);
-  FastLED.setBrightness(LED_BRIGHTNESS);
+  led_begin();
   leds[0] = CRGB::Yellow;  // 起動の合図
   FastLED.show();
   // リセット直後の表示がシリアルモニタにつながる前に流れてしまわないよう、少し待つ
@@ -83,3 +120,4 @@ void loop() {
   }
   // ここにメインマイコンの他の処理を書いても、通信は止まらない
 }
+#endif

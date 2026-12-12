@@ -79,8 +79,10 @@ MAX_RATE = 1.0
 # 電圧不足の見張り: ラズパイが電圧不足を知らせたら、認識を UNDERVOLT_PAUSE_SEC 秒休み、
 # その後の認識の間隔を2倍にする(最大 UNDERVOLT_MAX_INTERVAL 秒)。負荷をすぐ下げて、電源ごと落ちるのを防ぐ。
 # 電圧不足のまま認識を続けると、数秒でラズパイが落ちる(2026-12 実測)
+# 電圧不足が UNDERVOLT_RECOVER_SEC 秒出なければ、間隔を半分にして少しずつ元の速さ(MAX_RATE)に戻す
 UNDERVOLT_PAUSE_SEC = 3.0
 UNDERVOLT_MAX_INTERVAL = 4.0
+UNDERVOLT_RECOVER_SEC = 30.0
 
 
 class SideState:
@@ -247,6 +249,8 @@ def main():
     if MAX_RATE is not None:
         logger.info(f"省電力: カメラ1台あたり 毎秒 {MAX_RATE} 回までに抑えます")
     undervolt = UndervoltWatch()
+    base_interval = shot_interval      # 電圧不足のあと、ここまで速さを戻す
+    interval_changed = time.monotonic()  # 最後に電圧不足で遅くした・速さを戻した時刻
     loops, speed_t0 = 0, time.monotonic()
     try:
         while True:
@@ -256,8 +260,19 @@ def main():
                 logger.warning(f"電圧不足です。{UNDERVOLT_PAUSE_SEC:.0f} 秒休み、その後は "
                                f"{shot_interval:.1f} 秒ごとに認識します(電源を確認してください)")
                 time.sleep(UNDERVOLT_PAUSE_SEC)
+                interval_changed = time.monotonic()
                 loops, speed_t0 = 0, time.monotonic()
                 continue
+            if (shot_interval != base_interval
+                    and time.monotonic() - interval_changed >= UNDERVOLT_RECOVER_SEC):
+                # しばらく電圧不足が出ていないので、間隔を半分にして少しずつ元の速さに戻す
+                shot_interval /= 2
+                if shot_interval <= (base_interval or 1.0 / len(cams)) * 1.01:
+                    shot_interval = base_interval
+                interval_changed = time.monotonic()
+                logger.info("電圧不足が出ていないので速さを戻します: "
+                            + ("元の速さ" if shot_interval == base_interval
+                               else f"{shot_interval:.1f} 秒ごとに認識"))
 
             loops += 1
             elapsed = time.monotonic() - speed_t0
