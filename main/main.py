@@ -12,6 +12,7 @@
 認識は合図と関係なく回し続け、合図には待たずに答える。
 リングと認識したフレームでは文字を読まない(リングを文字と見間違えないように。ring_recognizer.is_ring)。
 リングと言い切れなくても色の付いた的が見えていれば、的の上の文字の検出は捨てる(ring_recognizer.is_target)。
+文字の枠の中に色が多い検出も捨てる(文字は白い紙に黒。letter_recognizer.MAX_COLOR_FRAC)。
 誤認識で値が揺れないよう、
 新しい結果(何もない も含む)が STABLE_FRAMES フレーム続いたときだけ、返す文字を切り替える。
 カメラの映像が止まったら(camera.CAPTURE_TIMEOUT_SEC 秒届かなければ)終了する。
@@ -82,10 +83,13 @@ MAX_RATE = None
 # 電圧不足の見張り: ラズパイが電圧不足を知らせたら、認識を UNDERVOLT_PAUSE_SEC 秒休み、
 # その後の認識の間隔を2倍にする(最大 UNDERVOLT_MAX_INTERVAL 秒)。負荷をすぐ下げて、電源ごと落ちるのを防ぐ。
 # 電圧不足のまま認識を続けると、数秒でラズパイが落ちる(2026-12 実測)
-# 電圧不足が UNDERVOLT_RECOVER_SEC 秒出なければ、間隔を半分にして少しずつ元の速さ(MAX_RATE)に戻す
-UNDERVOLT_PAUSE_SEC = 3.0
+# 電圧不足が UNDERVOLT_RECOVER_SEC 秒出なければ、間隔を半分にして少しずつ元の速さ(MAX_RATE)に戻す。
+# MAX_RATE が None のときは、最初に遅くする間隔を UNDERVOLT_FIRST_INTERVAL 秒にする。
+# 2026-12-13: 外部電源では電圧不足が出ても落ちず、3秒休み・1秒間隔・30秒で戻す だと遅くなりすぎたので軽くした
+UNDERVOLT_PAUSE_SEC = 1.0
+UNDERVOLT_FIRST_INTERVAL = 0.3
 UNDERVOLT_MAX_INTERVAL = 4.0
-UNDERVOLT_RECOVER_SEC = 30.0
+UNDERVOLT_RECOVER_SEC = 10.0
 
 
 class SideState:
@@ -258,8 +262,8 @@ def main():
     try:
         while True:
             if undervolt.now():  # 電圧不足: 負荷を止めて休み、その後はゆっくり認識する
-                shot_interval = min(UNDERVOLT_MAX_INTERVAL,
-                                    2 * (shot_interval or 1.0 / len(cams)))
+                shot_interval = (UNDERVOLT_FIRST_INTERVAL if shot_interval is None
+                                 else min(UNDERVOLT_MAX_INTERVAL, 2 * shot_interval))
                 logger.warning(f"電圧不足です。{UNDERVOLT_PAUSE_SEC:.0f} 秒休み、その後は "
                                f"{shot_interval:.1f} 秒ごとに認識します(電源を確認してください)")
                 time.sleep(UNDERVOLT_PAUSE_SEC)
@@ -270,7 +274,7 @@ def main():
                     and time.monotonic() - interval_changed >= UNDERVOLT_RECOVER_SEC):
                 # しばらく電圧不足が出ていないので、間隔を半分にして少しずつ元の速さに戻す
                 shot_interval /= 2
-                if shot_interval <= (base_interval or 1.0 / len(cams)) * 1.01:
+                if shot_interval < (base_interval or UNDERVOLT_FIRST_INTERVAL) * 0.99:
                     shot_interval = base_interval
                 interval_changed = time.monotonic()
                 logger.info("電圧不足が出ていないので速さを戻します: "
@@ -307,6 +311,9 @@ def main():
                 if letter_code is not None:
                     logger.info(f"[{side}] letter: {letter_name}[{letter_conf * 100:.1f}%]"
                                 f" -> {letter_code}")
+                if letter_result is not None:
+                    for name, conf, why in letter.rejected:  # 文字ではないとして捨てた検出
+                        logger.info(f"[{side}] letter: {name}[{conf * 100:.1f}%] は使わない({why})")
 
                 changed = states[side].update(letter_code, ring_code)
                 if changed is not None:
