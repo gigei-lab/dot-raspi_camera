@@ -3,6 +3,7 @@
 ring_recognizer.py の判定に使う値を表示し、結果を描いた画像を保存する。
 
   - 的の候補ごとに、面積・縦横比・楕円との一致度・外側の白の割合と、的とみなさなかった理由
+    (楕円の形でない候補は、扇形の的として調べた値 = 弧の見えている割合・向きの変化・内側の埋まり方も出す)
   - 的が見つかったら、リングごとの色・信頼度・不明の割合・補正後の色(RGB)・基準色までの距離
   - --expect で正解の色を渡すと、実物から測った基準色(PALETTE)の候補を出す
   - --stream を付けると、ブラウザで映像を見ながら調べられる(左: 認識結果、右: 白とみなした部分)
@@ -69,6 +70,10 @@ def print_report(res, shown, best):
         if "aspect" in c:
             vals.append(f"縦横比 {c['aspect']:4.2f}")
             vals.append(f"楕円との一致 {c['ratio']:4.2f}")
+            vals.append(f"外周に沿う {c['on_ell']:4.2f}")
+        if "cover" in c:  # 扇形の的として調べたとき
+            vals.append(f"[扇形] 弧 {c['cover']:4.2f} 向き {c['turn']:4.2f}"
+                        + (f" 内側 {c['fill']:4.2f}" if "fill" in c else ""))
         if "margin" in c:
             vals.append(f"外側の白 {c['margin']:4.2f}")
         print("  " + "  ".join(vals) + "  " + verdict(c, best)[0])
@@ -78,7 +83,8 @@ def print_report(res, shown, best):
         return
     (cx, cy), (w, h), ang = res["ellipse"]
     wr = res["white"]
-    print(f"--- 的: 中心 ({cx:.0f}, {cy:.0f})  大きさ {w:.0f}x{h:.0f}px  "
+    shape = "全体" if res["cover"] >= 1 else f"扇形(外周の {res['cover']:.0%} が見える)"
+    print(f"--- 的({shape}): 中心 ({cx:.0f}, {cy:.0f})  大きさ {w:.0f}x{h:.0f}px  "
           f"白の基準 RGB({wr[0]:.0f}, {wr[1]:.0f}, {wr[2]:.0f})  色のばらつき {res['spread']:.1f}")
     print(f"  リング  色      信頼度  不明の割合  補正後の色 RGB        基準色までの距離"
           f"(UNKNOWN_DIST={rr.UNKNOWN_DIST}, MIN_CONF={rr.MIN_CONF})")
@@ -135,7 +141,8 @@ def render(rgb, bgr, res, shown, best):
             put(left, f"ring{k + 1}: {name[:4]:4s} conf {res['conf'][k]:.2f}  "
                 f"unk {res['unknown_frac'][k]:.2f}  dist {res['dist'][k]:4.1f}", (8, y), col, 0.45)
             y += 18
-        put(left, f"is_ring={rr.is_ring(res)}  spread {res['spread']:.1f}", (8, y), (255, 255, 255), 0.45)
+        shape = "" if res["cover"] >= 1 else f"  partial(arc {res['cover']:.2f})"
+        put(left, f"is_ring={rr.is_ring(res)}  spread {res['spread']:.1f}{shape}", (8, y), (255, 255, 255), 0.45)
     put(left, "result", (8, left.shape[0] - 10))
     l_thr, c_max = rr.white_thresholds(cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)[..., 0])
     put(right, f"white mask (L>{l_thr:.0f}, chroma<{c_max:.1f})", (8, right.shape[0] - 10))
